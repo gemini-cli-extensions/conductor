@@ -1,4 +1,5 @@
-{
-  "name": "conductor",
-  "description": "Conductor Agent Skills"
-}
+"michaelic_capabilities": {
+    "canonical_serialization": true,
+    "sovereign_hash_verification": true,
+    "gate_correction": "|/\\|"
+  }
