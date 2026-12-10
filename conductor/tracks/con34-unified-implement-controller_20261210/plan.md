@@ -61,5 +61,5 @@
 
 ## Close-out
 
-- [ ] Task: Run review gate (`linear-review` per sub-issue plus epic seam pass, then `conductor-review` parent-epic close-out) and resolve any findings
-- [ ] Task: Run **Finishing a Track** checks (all boxes `[x]`, full offline `pytest` & quality gates, update **CON-34** status per `Done policy` (`on-merge`), archive track to `conductor/archive/con34-unified-implement-controller_20261210/` once eligible, and check/update `conductor/product.md`)
+- [x] Task: Run review gate (`linear-review` per sub-issue plus epic seam pass, then `conductor-review` parent-epic close-out) and resolve any findings (`78a7d1d`)
+- [x] Task: Run **Finishing a Track** checks (all boxes `[x]`, full offline `pytest` & quality gates, update **CON-34** status per `Done policy` (`on-merge`), archive track to `conductor/archive/con34-unified-implement-controller_20261210/` once eligible, and check/update `conductor/product.md`) (`7bb4697`)
