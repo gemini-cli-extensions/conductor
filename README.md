@@ -603,6 +603,31 @@ and issue creation.
 
 --------------------------------------------------------------------------------
 
+## 🚦 Turn status and external waits
+
+To stop long sessions from ending with wall-of-text recaps or pausing silently
+after synchronous external triggers, Conductor includes an always-on turn-status
+rule loaded alongside `rules/conductor_antigravity.md`.
+
+- **Always-on rule:** `rules/conductor_turn_status.md` is auto-loaded by
+  Antigravity (`trigger: always_on`) and Cursor (`alwaysApply: true`). On
+  work, execution, PR/CI, and status turns (skipping pure Q&A), every reply
+  opens with a 2-line header before brief bullets:
+  - `**Status:**` `Running` | `Needs you` | `Done`
+  - `**Next for you:**` wake trigger + ETA (when `Running`), one concrete human
+    action (when `Needs you` or close-out steps remain), or `Nothing owed`
+    (when `Done`).
+- **External async waits:** Synchronous commands that trigger remote work
+  (`gh run rerun`, `gh pr create`, workflow or deploy dispatches) do not wake
+  the agent automatically. In Antigravity, the agent must either set a
+  `schedule` wake-up (`Running`) or hand off the exact human action
+  (`Needs you`), and must never exit silently when `update_steps` finishes
+  while external work remains pending.
+- **Claude Code & Gemini CLI:** `tracker_rule.py` does **not** install
+  `rules/conductor_turn_status.md`; it targets hosts that auto-load `rules/`.
+
+--------------------------------------------------------------------------------
+
 ## 💡 Best Practices for Task Corrections
 
 When a task or phase in your Conductor project wasn't completed correctly, you

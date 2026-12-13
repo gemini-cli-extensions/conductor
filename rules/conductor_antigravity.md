@@ -26,3 +26,9 @@ These operational standards govern the user interface and conversational experie
     -   post-execution close-out resume (`conductor-review` and **Finishing a Track**).
 -   **In-Session vs. User-Invoked Slash Commands:** In Antigravity, `sequential` (in **Orchestrator**) and `epic-governor` run in-session after user confirmation, whereas `/swarm` and `/goal` are user-invoked slash commands—never silently auto-invoke `/swarm` or `/goal`. When handing off to `/swarm ...`, `/goal /conductor-implement <track_id>`, or `/goal /swarm ...`, output exact copy-pasteable top-level commands referencing `plan.md`, the linked tracker issue or parent epic (or `spec.md`), and the mandatory **Return Step** (`When execution completes, run /conductor-implement <track_id> to reconcile plan.md and close out via conductor-review.`).
 -   **Greenfield-Only `/teamwork` Boundary:** `/teamwork` is reserved strictly for greenfield projects with no epic or Conductor track yet; `conductor-implement` never hands off to `/teamwork` (nor does `conductor-new-track`).
+
+## 3. Turn Status & External Waits
+
+-   **Always-On Turn Header:** Every work, execution, PR/CI, and status turn follows `rules/conductor_turn_status.md` (`**Status:**` + `**Next for you:**` at the top of the reply, brief bullets below).
+-   **External Async Waits (`schedule`):** Synchronous triggers (`gh run rerun`, `gh pr create`, deploy/workflow dispatches) do not wake Antigravity automatically. Either set a `schedule` wake-up (`DurationSeconds` for one-shot CI/deploy re-checks; `CronExpression` for recurring session check-ins; cancel via `manage_task` when nothing is running) or mark `**Status:** Needs you` with the exact human action.
+-   **Checklist Completions (`update_steps`):** Reaching `N/N` on `update_steps` must never trigger a silent exit or drop the top status header while external CI checks, PR merges, or user actions remain unresolved.
