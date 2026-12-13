@@ -494,3 +494,80 @@ def test_stay_on_current_branch_allows_confirmed_epic_governor() -> None:
         "same-turn user request",
     ):
         assert expected in text, expected
+
+
+def test_turn_status_rule_frontmatter_length_and_clauses() -> None:
+    """CON-40: always-on turn-status rule has valid frontmatter and clauses."""
+    rule_path = SKILLS.parent / "rules" / "conductor_turn_status.md"
+    assert rule_path.is_file(), f"missing rule: {rule_path}"
+    front, body = _split_frontmatter(rule_path.read_text(encoding="utf-8"))
+    front_lines = front.splitlines()
+    assert "trigger: always_on" in front_lines
+    assert "alwaysApply: true" in front_lines
+    desc_lines = [
+        line for line in front_lines if line.startswith("description:")
+    ]
+    assert desc_lines and desc_lines[0].split(":", 1)[1].strip()
+    assert 0 < len(body.split("\n")) <= 20
+
+    for expected in (
+        "**Status:**",
+        "**Next for you:**",
+        "Running",
+        "Needs you",
+        "Done",
+        "Nothing owed",
+        "pure Q&A",
+        "gh run rerun",
+        "gh pr create",
+        "schedule",
+        "let me know if",
+        "brief bullets",
+    ):
+        assert expected in body, expected
+
+
+def test_antigravity_rule_covers_turn_status_and_external_waits() -> None:
+    """CON-40: Antigravity rule maps schedule and update_steps waits."""
+    rule_path = SKILLS.parent / "rules" / "conductor_antigravity.md"
+    assert rule_path.is_file(), f"missing rule: {rule_path}"
+    front, body = _split_frontmatter(rule_path.read_text(encoding="utf-8"))
+    assert "trigger: model_decision" in front.splitlines()
+    for expected in (
+        "## 3. Turn Status & External Waits",
+        "rules/conductor_turn_status.md",
+        "schedule",
+        "update_steps",
+        "N/N",
+    ):
+        assert expected in body, expected
+
+
+def test_readme_documents_turn_status_rule() -> None:
+    """CON-40: README documents always-on turn-status rule in order."""
+    readme = (SKILLS.parent / "README.md").read_text(encoding="utf-8")
+    goldfish_heading = "## 🐟 Goldfish spec review"
+    turn_heading = "## 🚦 Turn status and external waits"
+    fixes_heading = "## 💡 Best Practices for Task Corrections"
+    assert goldfish_heading in readme
+    assert turn_heading in readme
+    assert fixes_heading in readme
+    assert (
+        readme.index(goldfish_heading)
+        < readme.index(turn_heading)
+        < readme.index(fixes_heading)
+    )
+    section = readme.split(turn_heading, 1)[1].split("## ", 1)[0]
+    for expected in (
+        "rules/conductor_turn_status.md",
+        "trigger: always_on",
+        "alwaysApply: true",
+        "**Status:**",
+        "**Next for you:**",
+        "Running",
+        "Needs you",
+        "Done",
+        "schedule",
+        "tracker_rule.py",
+    ):
+        assert expected in section, expected
