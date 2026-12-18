@@ -273,18 +273,20 @@ unit of work. Conductor helps you generate two critical artifacts:
 
 **Generated Artifacts (Linear-first, when `conductor/linear.md` exists):**
 
--   Linear issue (created or linked) — this is the spec
--   `conductor/tracks/<track_id>/metadata.json` (pointer: `track_id`, `linear`, `linear_url`)
--   `conductor/tracks/<track_id>/plan.md`
--   `conductor/tracks/<track_id>/index.md`
+-   Standalone `/conductor:conductor-new-track` creates or links the Linear issue(s) only — **no repository files or commits**
+-   On `/conductor-implement`, pointer track artifacts are created on demand:
+    -   `conductor/tracks/<track_id>/metadata.json` (pointer: `track_id`, `linear`, `linear_url`)
+    -   `conductor/tracks/<track_id>/plan.md`
+    -   `conductor/tracks/<track_id>/index.md`
 -   No `spec.md`, no `tracks.md` entry
 
 **Generated Artifacts (GitHub-first, when `conductor/github.md` exists):**
 
--   GitHub issue (created or linked) — this is the spec
--   `conductor/tracks/<track_id>/metadata.json` (pointer: `track_id`, `github`, `github_url`)
--   `conductor/tracks/<track_id>/plan.md`
--   `conductor/tracks/<track_id>/index.md`
+-   Standalone `/conductor:conductor-new-track` creates or links the GitHub issue(s) only — **no repository files or commits**
+-   On `/conductor-implement`, pointer track artifacts are created on demand:
+    -   `conductor/tracks/<track_id>/metadata.json` (pointer: `track_id`, `github`, `github_url`)
+    -   `conductor/tracks/<track_id>/plan.md`
+    -   `conductor/tracks/<track_id>/index.md`
 -   No `spec.md`, no `tracks.md` entry
 
 ```bash
@@ -456,7 +458,7 @@ following commands:
 Command                          | Description                                                                             | Generated Artifacts
 :------------------------------- | :-------------------------------------------------------------------------------------- | :------------------
 `/conductor:conductor-setup`     | Scaffolds the project and sets up the Conductor environment. Run this once per project. | `conductor/product.md`<br>`conductor/product-guidelines.md`<br>`conductor/tech-stack.md`<br>`conductor/tech-stack-log.md`<br>`conductor/workflow.md`<br>`conductor/tracks.md`<br>optional `conductor/linear.md` + CLI scripts **or** `conductor/github.md`
-`/conductor:conductor-new-track` | Starts a new feature or bug track (or runs fast-path / legacy triage sub-flows for `conductor-implement`), selects tracked Execution Mode (`sequential`, `epic-governor`, `swarm`; optional `/goal`), and generates spec/plan. | File-based: `spec.md`, `plan.md`, `tracks.md`. Linear-first / GitHub-first: issue, pointer `metadata.json`, `plan.md`
+`/conductor:conductor-new-track` | Starts a new feature or bug track (file-based), creates/links tracker issue(s) only (Linear-first / GitHub-first standalone), or runs fast-path / legacy triage sub-flows for `conductor-implement` (`sequential`, `epic-governor`, `swarm`; optional `/goal`). | File-based: `spec.md`, `plan.md`, `tracks.md`. Linear-first / GitHub-first: issue(s) only on standalone; pointer `metadata.json`, `plan.md`, `index.md` on demand via `conductor-implement`
 `/conductor-implement`<br>(or `/conductor:conductor-implement`) | Unified lifecycle controller for epics, issues, and tracks: auto-creates missing tracks via `conductor-new-track`, dispatches `sequential` / `epic-governor` / `/swarm` (with optional `/goal`), and resumes post-execution close-out. | Auto-created track artifacts (when missing), `plan.md` (and `tracks.md` when file-based; issue status when tracker-first); archives to `conductor/archive/<track_id>/` on direct close-out per `Done policy`
 `/conductor:conductor-status`    | Displays the current progress of tracks.                                                | Reads `tracks.md` and/or `tracks/*/metadata.json` + issue status; flags unarchived finished tracks and tracker drift
 `/conductor:conductor-handoff`   | Parks/resumes file-based handoffs (`HANDOFF.md`). Defers to `linear-handoff` or `github-handoff` when tracker-linked. | `conductor/tracks/<id>/HANDOFF.md`
@@ -483,8 +485,10 @@ MCP.
 
 When Linear-first is on:
 
-- New tracks **create or link** a Linear issue. The issue description is the spec.
-- Track folders hold pointer `metadata.json` + `plan.md` only.
+- Standalone spec/issue creation **writes only to Linear** (creates or links
+  the issue(s); no repo files or commits). Track folders (`metadata.json` +
+  `plan.md` + `index.md`) are created on demand when starting implementation via
+  `conductor-implement`. The issue description is the spec.
 - Implement/review/status use Linear acceptance criteria and Linear issue status.
 - **In Review** only when work is complete; **Done** only on explicit
   instruction, or per the `Done policy` field.
@@ -516,8 +520,10 @@ GraphQL client; transport is GitHub MCP → `gh` → ask the user.
 
 When GitHub-first is on:
 
-- New tracks **create or link** a GitHub issue. The issue body is the spec.
-- Track folders hold pointer `metadata.json` + `plan.md` only.
+- Standalone spec/issue creation **writes only to GitHub** (creates or links
+  the issue(s); no repo files or commits). Track folders (`metadata.json` +
+  `plan.md` + `index.md`) are created on demand when starting implementation via
+  `conductor-implement`. The issue body is the spec.
 - Implement/review/status use GitHub acceptance criteria and Open/Closed
   (plus optional workflow labels from `github.md`).
 - **In-review** only when work is complete; **Closed** only on explicit
@@ -586,6 +592,10 @@ and issue creation.
   by Antigravity (`trigger: always_on`) and Cursor (`alwaysApply: true`)
   whenever creating Linear or GitHub epics or issues, with or without
   `conductor/` in the repo.
+- **Tracker-only on spec/issue creation:** `rules/conductor_goldfish_spec_review.md`
+  also enforces no repository writes or commits during spec/issue creation in
+  Linear-first and GitHub-first projects until `conductor-implement` (temporary
+  goldfish drafts stay outside the repo, e.g., session scratchpad or `/tmp/`).
 - **Exclusions & opt-out:** Handoff sub-issues (`linear-handoff` /
   `github-handoff`) are excluded. Users can skip a pass by explicitly saying
   `"skip goldfish"` in the current turn (never persisted across turns).

@@ -43,11 +43,13 @@ project or initiative.
   sub-issues. Do not treat "epic" as a synonym for **project**.
 - When fetching context, if `get_issue` returns a `parent`, note it. If the
   current issue has children, list them.
-- **Every epic has a Conductor track (track check).** An epic **must** have a
-  corresponding **epic track** — a `conductor/tracks/*/metadata.json` whose
-  `linear` is the epic id. Before starting sub-issue work, read the sub-issue's
-  parent, search the tracks for that id, and open an epic track first if it is
-  missing.
+- **Every epic has a Conductor track when starting implementation (track check).**
+  Before starting implementation via `conductor-implement`, an epic **must**
+  have a corresponding **epic track** — a `conductor/tracks/*/metadata.json`
+  whose `linear` is the epic id; before starting sub-issue implementation, read
+  the sub-issue's parent, search the tracks for that id, and open an epic track
+  first if it is missing. Do **not** create an epic track or any repository
+  files merely when creating or refining an epic or sub-issue.
 - A sub-issue's parent epic is the issue's Linear `parent` — read it from
   `get_issue`, not from a duplicated `metadata.json` field.
 
@@ -68,6 +70,10 @@ When creating a new Linear issue (MCP `save_issue` with no `id`, or
 - Sub-issues are queue work under a parent — park them in **Backlog**.
 - Same defaults apply to every create path: Linear MCP, Conductor new-track,
   handoff sub-issues, and the GraphQL CLI.
+- Do **not** write repository files (`conductor/tracks/`, `spec.md`, `plan.md`,
+  `tracks.md`, `.agents/skills/`, or in-repo draft files) or run `git commit`
+  when creating or refining issues; local tracks are created on demand by
+  `conductor-implement`.
 
 ### Spec review (`goldfish-review`) gate
 
@@ -312,15 +318,18 @@ the issue.
   New tracks are **not** registered in `conductor/tracks.md`.
 - **Commands:** `conductor-new-track` still knows the file-based four-file
   shape — **when `linear.md` exists, override it** using this section.
-  Create/link the issue, write pointer metadata + `plan.md` only, post a
-  track-opened comment.
+  Standalone `conductor-new-track` creates/links the Linear issue(s) only with
+  **no repository writes**; `conductor-implement` creates pointer
+  `metadata.json` + `plan.md` + `index.md` on demand (via `conductor-new-track`'s
+  Caller-Provided Issue/Epic Fast Path) and posts the track-opened comment.
 - **Element sub-issues (optional):** one Linear sub-issue per phase as a child of
   the primary; annotate `plan.md` headings with `(PREFIX-YYY)`. The track still
   closes on the **primary** issue.
 
-**Epics (track check):** an epic **must** have an epic track (`linear` = epic
-id), one phase per sub-issue. Before starting sub-issue work, confirm the parent
-epic has an epic track.
+**Epics (track check):** before starting implementation via
+`conductor-implement` (not at issue creation time), an epic **must** have an
+epic track (`linear` = epic id), one phase per sub-issue. Before starting
+sub-issue implementation, confirm the parent epic has an epic track.
 
 **If a command asks for `spec.md` or a `tracks.md` entry while Linear-first is
 on, refuse that part** and follow this contract instead.

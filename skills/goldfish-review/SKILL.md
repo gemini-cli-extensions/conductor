@@ -55,10 +55,10 @@ continue.
 - When creating an epic together with child sub-issues in one turn, you may put
   the epic and all drafted sub-issues into one combined draft file (combined
   packet) so the goldfish checks cross-issue boundaries as well.
-- Write the draft to a scratch file (e.g. the session scratchpad, or a
-  temporary draft file such as `conductor/tracks/<track_id>/spec.draft.md` or
-  `/tmp/goldfish-spec-draft.md` when no track directory exists; delete it
-  afterwards). The goldfish reads files, not your conversation.
+- Write the draft **outside the repository** (e.g., the session scratchpad /
+  artifact directory, or `/tmp/goldfish-spec-draft.md`; delete it afterwards).
+  Never write temporary draft files inside `conductor/tracks/` or the repo
+  working tree. The goldfish reads files, not your conversation.
 
 ### 2. Build the goldfish packet
 
@@ -187,6 +187,14 @@ user Approve/Revise before creating the issue.
   offered for Bug / Chore / Refactor tracks.
 - **Opt-out:** the user may say `"skip goldfish"` in the current turn (note
   once that it was skipped; never persisted across turns).
+- **Tracker-only on spec/issue creation (no repo writes):** when
+  `conductor/linear.md` or `conductor/github.md` exists, creating or refining
+  a spec, epic, or issue writes only to the tracker — do not create or edit
+  repository files (`conductor/tracks/`, `spec.md`, `plan.md`, `tracks.md`,
+  `.agents/skills/`, or in-repo draft files) or run `git commit`. Keep
+  temporary goldfish drafts outside the repo (session scratchpad or `/tmp/`).
+  Local tracks are created on demand when starting implementation via
+  `conductor-implement`.
 ```
 
 ## Don'ts

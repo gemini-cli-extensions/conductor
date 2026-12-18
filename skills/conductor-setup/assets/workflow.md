@@ -30,6 +30,14 @@ user Approve/Revise before creating the issue.
   offered for Bug / Chore / Refactor tracks.
 - **Opt-out:** the user may say `"skip goldfish"` in the current turn (note
   once that it was skipped; never persisted across turns).
+- **Tracker-only on spec/issue creation (no repo writes):** when
+  `conductor/linear.md` or `conductor/github.md` exists, creating or refining
+  a spec, epic, or issue writes only to the tracker — do not create or edit
+  repository files (`conductor/tracks/`, `spec.md`, `plan.md`, `tracks.md`,
+  `.agents/skills/`, or in-repo draft files) or run `git commit`. Keep
+  temporary goldfish drafts outside the repo (session scratchpad or `/tmp/`).
+  Local tracks are created on demand when starting implementation via
+  `conductor-implement`.
 
 ## Task Workflow
 
