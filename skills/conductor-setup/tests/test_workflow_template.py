@@ -236,5 +236,11 @@ def test_workflow_spec_review_goldfish_pass() -> None:
         "spec.md",
         "skip goldfish",
         "current turn",
+        "Tracker-only on spec/issue creation",
+        "conductor/linear.md",
+        "conductor/github.md",
+        "git commit",
+        "/tmp/",
+        "conductor-implement",
     ):
         assert expected in section, expected

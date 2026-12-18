@@ -21,8 +21,9 @@ issues with a `parent` pointing at the epic issue.
 | Project / Milestone | Separate release grouping — not the epic |
 | Sibling | Another sub-issue under the same parent epic |
 
-**Every epic has an epic track (track check):** before starting sub-issue work,
-confirm the parent epic has an epic track (search
+**Every epic has an epic track when starting implementation (track check):**
+before starting sub-issue implementation via `conductor-implement` (not when
+creating an issue), confirm the parent epic has an epic track (search
 `conductor/tracks/*/metadata.json` for `"github": "owner/repo#N"`) and open one
 first if it is missing.
 

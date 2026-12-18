@@ -571,3 +571,90 @@ def test_readme_documents_turn_status_rule() -> None:
         "tracker_rule.py",
     ):
         assert expected in section, expected
+
+
+def test_goldfish_rule_enforces_tracker_only_spec_creation() -> None:
+    """Always-on rule enforces tracker-only spec/issue creation."""
+    rule_path = (
+        SKILLS.parent / "rules" / "conductor_goldfish_spec_review.md"
+    )
+    front, body = _split_frontmatter(rule_path.read_text(encoding="utf-8"))
+    front_lines = front.splitlines()
+    assert "trigger: always_on" in front_lines
+    assert "alwaysApply: true" in front_lines
+    assert 0 < len(body.split("\n")) <= 20
+    for expected in (
+        "Tracker-only on spec/issue creation",
+        "conductor/linear.md",
+        "conductor/github.md",
+        "conductor/tracks/",
+        "git commit",
+        "/tmp/",
+        "conductor-implement",
+    ):
+        assert expected in body, expected
+
+
+def test_new_track_standalone_tracker_first_writes_no_repo_files() -> None:
+    """Standalone tracker-first conductor-new-track writes no repo files."""
+    text = _read("conductor-new-track", "SKILL.md")
+    sec_2_intro = text.split("## 2. New Track Initialization", 1)[1].split(
+        "### 2.1", 1
+    )[0]
+    assert "Standalone Invocation (Tracker-First" in sec_2_intro
+    assert "write **no** files to the repository" in sec_2_intro
+
+    sec_22l = text.split("### 2.2-L", 1)[1].split("### 2.2-G", 1)[0]
+    sec_22g = text.split("### 2.2-G", 1)[1].split("### 2.3", 1)[0]
+    for label, section in (("§2.2-L", sec_22l), ("§2.2-G", sec_22g)):
+        collapsed = " ".join(section.lower().split())
+        assert "create that epic track first" not in collapsed, label
+        assert "create that parent epic track first" not in collapsed, label
+        assert "no repository files were written or committed" in collapsed, (
+            label
+        )
+        assert "conductor-implement" in section, label
+
+    sec_25l = text.split("### 2.5-L", 1)[1].split("### 2.5-G", 1)[0]
+    sec_25g = text.split("### 2.5-G", 1)[1]
+    for label, section in (("§2.5-L", sec_25l), ("§2.5-G", sec_25g)):
+        collapsed = " ".join(section.split())
+        assert "Caller-Provided Issue/Epic Fast Path" in collapsed, label
+        assert "never on standalone spec/issue creation" in collapsed, label
+
+
+def test_issue_skills_defer_track_creation_to_implement() -> None:
+    """linear-issues and github-issues defer track creation to implement."""
+    cases = (
+        ("linear-issues", "## Creating issues (default status)"),
+        ("github-issues", "## Creating issues (default state)"),
+    )
+    for skill, create_heading in cases:
+        text = _read(skill, "SKILL.md")
+        epics_sec = text.split("## Epics and sub-issues", 1)[1].split(
+            create_heading, 1
+        )[0]
+        assert "when starting implementation" in epics_sec, skill
+        assert "conductor-implement" in epics_sec, skill
+
+        create_sec = text.split(create_heading, 1)[1].split(
+            "## 1. Session start", 1
+        )[0]
+        assert "conductor/tracks/" in create_sec, skill
+        assert "git commit" in create_sec, skill
+        assert "conductor-implement" in create_sec, skill
+
+        sec_6 = text.split("## 6. Conductor tracks", 1)[1].split(
+            "## 7. Pair with other skills", 1
+        )[0]
+        assert "no repository writes" in sec_6, skill
+        assert "conductor-implement" in sec_6, skill
+
+
+def test_goldfish_review_keeps_drafts_outside_repo() -> None:
+    """goldfish-review keeps temporary drafts outside the repository."""
+    text = _read("goldfish-review", "SKILL.md")
+    assert "conductor/tracks/<track_id>/spec.draft.md" not in text
+    assert "outside the repository" in text
+    assert "/tmp/goldfish-spec-draft.md" in text
+    assert "Tracker-only on spec/issue creation" in text

@@ -1,6 +1,6 @@
 ---
 name: conductor-new-track
-description: Plans a new track (feature or bug fix), generates spec/plan documents, and updates the registry.
+description: In Linear-first or GitHub-first projects, creates/refines the tracker issue(s) only without writing repository files (local track artifacts are created on demand when invoked by conductor-implement); in file-based mode, generates spec/plan documents and updates the registry.
 metadata:
   version: "1.1"
 ---
@@ -28,8 +28,8 @@ A project enables **at most one** issue-tracker backend.
 | Condition | Backend |
 |-----------|---------|
 | Both `conductor/linear.md` and `conductor/github.md` exist | **HALT** and ask which file to keep. Do not pick silently. |
-| `conductor/linear.md` only | **Linear-first** — follow **linear-issues**. The Linear issue is the spec. Do **not** write `spec.md`. Do **not** register the track in `tracks.md`. Read prefix, team, and URL from `conductor/linear.md`. |
-| `conductor/github.md` only | **GitHub-first** — follow **github-issues**. The GitHub issue is the spec. Do **not** write `spec.md`. Do **not** register the track in `tracks.md`. Read owner/repo from `conductor/github.md`. |
+| `conductor/linear.md` only | **Linear-first** — follow **linear-issues**. The Linear issue is the spec. Standalone runs stop after creating/linking the issue(s) and write **no** repository files; local track artifacts (`plan.md`, pointer `metadata.json`, `index.md`) are created only when invoked by `conductor-implement` (Caller-Provided Issue/Epic Fast Path). Do **not** write `spec.md`. Do **not** register the track in `tracks.md`. Read prefix, team, and URL from `conductor/linear.md`. |
+| `conductor/github.md` only | **GitHub-first** — follow **github-issues**. The GitHub issue is the spec. Standalone runs stop after creating/linking the issue(s) and write **no** repository files; local track artifacts (`plan.md`, pointer `metadata.json`, `index.md`) are created only when invoked by `conductor-implement` (Caller-Provided Issue/Epic Fast Path). Do **not** write `spec.md`. Do **not** register the track in `tracks.md`. Read owner/repo from `conductor/github.md`. |
 | Neither | File-based (`spec.md`, `tracks.md`). |
 
 Do not infer a backend from MCP or `gh` being available. Detection is the
@@ -58,13 +58,18 @@ Before starting the planning process, you MUST locate and read the project's fou
 
 Adhere to this sequence precisely.
 
--   **Standalone Invocation & File-Based Mode:** Execute §2.1–§2.5 in full as
-    written below.
+-   **Standalone Invocation (Tracker-First — `conductor/linear.md` or `conductor/github.md`):**
+    Execute §2.1 → §2.1a → §2.2-L (or §2.2-G) and **stop**. Do **not** run §2.3
+    (`plan.md`), §2.4 (`.agents/skills/`), or §2.5 (`conductor/tracks/` +
+    `git commit`), and write **no** files to the repository.
+-   **Standalone Invocation (File-Based Mode — neither tracker file exists):**
+    Execute §2.1–§2.5 in full as written below.
 -   **Sub-Flow Invocation (`conductor-implement`):**
     -   **Caller-Provided Issue/Epic Fast Path:** When invoked internally by
         `conductor-implement` with an already-resolved Linear (`PREFIX-XXX`) or
-        GitHub (`#N`) issue or parent epic ID, follow the fast-path overrides
-        in §2.1, §2.2-L / §2.2-G, and §2.5 step 8 (still running §2.3 and §2.4).
+        GitHub (`#N`) issue or parent epic ID, this is the **only** path that
+        runs §2.3–§2.5 in tracker-first mode; follow the fast-path overrides in
+        §2.1, §2.2-L / §2.2-G, and §2.5 step 8 (still running §2.3 and §2.4).
     -   **Legacy Triage-Only Sub-Flow:** When invoked internally by
         `conductor-implement` on an existing track whose `plan.md` lacks
         `## Execution Mode`, verify context from §1.2 is loaded and jump
@@ -97,10 +102,14 @@ If both `conductor/linear.md` and `conductor/github.md` exist, **HALT** and
 ask which file to keep.
 
 If `conductor/linear.md` exists, skip §2.2 (`spec.md`) and follow **§2.2-L**.
-Then continue at §2.3 for `plan.md` (the plan is still local).
+On standalone runs, **stop** after §2.2-L with zero repository writes. Continue
+to §2.3–§2.5-L **only** when invoked by `conductor-implement` (Caller-Provided
+Issue/Epic Fast Path).
 
 If `conductor/github.md` exists (and `linear.md` does not), skip §2.2 and
-follow **§2.2-G**. Then continue at §2.3.
+follow **§2.2-G**. On standalone runs, **stop** after §2.2-G with zero
+repository writes. Continue to §2.3–§2.5-G **only** when invoked by
+`conductor-implement` (Caller-Provided Issue/Epic Fast Path).
 
 If neither tracker file exists, follow §2.2 as written.
 
@@ -142,9 +151,10 @@ If neither tracker file exists, follow §2.2 as written.
 
 Use this section **instead of §2.2** when `conductor/linear.md` exists.
 
-1.  **State Your Goal:** Announce that the Linear issue is the spec. You will
-    gather the same details as a `spec.md`, write them onto the issue
-    description, and keep only a local `plan.md`.
+1.  **State Your Goal:** Announce that the Linear issue is the spec and **no
+    repository files will be written** (a local track and `plan.md` are created
+    later on demand when running `conductor-implement`). You will gather the
+    same details as a `spec.md` and write them onto the issue description.
 
 2.  **Create or link:**
     -   *Caller-Provided Issue/Epic Fast Path:* When invoked internally by
@@ -158,13 +168,15 @@ Use this section **instead of §2.2** when `conductor/linear.md` exists.
 
 3.  **If Create:**
     - Ask whether this is a **top-level issue** or a **sub-issue** (parent PREFIX-XXX).
-    - Run the **epic track check** if it is a sub-issue: the parent must have an
-      epic track (`metadata.json.linear` = parent id) with one plan phase per
-      sub-issue. Create that epic track first if it is missing.
+    - Do **not** create a local epic track, `conductor/tracks/` directory,
+      `plan.md`, `spec.md`, `.agents/skills/` install, or `git commit` during
+      spec/issue creation (defer the parent epic track check to
+      `conductor-implement`).
     - Draft Overview, Functional Requirements, Acceptance Criteria, and Out of
       Scope using the same questioning rules as §2.2 (one question at a time).
       When creating an epic with child sub-issues in one turn, draft the full
-      batch together.
+      batch together. Keep any temporary `goldfish-review` draft outside the
+      repository (session scratchpad or `/tmp/`).
     - Run **`goldfish-review`** on the drafted issue description (or combined
       epic + sub-issues batch) **before** presenting the draft for Approve/Revise
       and creating the issue. Required for all Linear epics and issues
@@ -175,16 +187,17 @@ Use this section **instead of §2.2** when `conductor/linear.md` exists.
     - Create the issue via Linear MCP (`save_issue`), else
       `scripts/linear_create_issue.py`. Defaults: top-level **Triage**; sub-issue
       **Backlog** + `parentId`. Map track type → Class label from `linear.md`.
-    - Record `linear` id and `linear_url`.
+    - Note the created `linear` id (`PREFIX-XXX`) and `linear_url` to report
+      back (do not write `metadata.json` yet).
 
 4.  **If Link:**
     - Resolve PREFIX-XXX from the caller-provided ID, prompt, URL, or user.
       Fetch the issue (MCP, else CLI, else paste). Restate title, status, and
       acceptance criteria.
-    - If the issue has a parent, run the **epic track check** (ensure the
-      parent epic has a track in `conductor/tracks/*/metadata.json` with
-      `linear` = parent id and one plan phase per sub-issue; create that
-      parent epic track first if it is missing).
+    - If the issue has a parent, note the parent epic ID; do **not** create a
+      parent epic track during standalone spec linking (only
+      `conductor-implement` runs the epic track check and creates missing parent
+      epic tracks before starting work).
     - The existing Linear issue is the defined spec — do **not** force a
       redundant `goldfish-review` pass when the description is complete. If the
       description is too thin to implement, offer to expand/add acceptance
@@ -194,16 +207,26 @@ Use this section **instead of §2.2** when `conductor/linear.md` exists.
       the current turn) and get **Approve** / **Revise** before editing the
       issue.
 
-5.  **Confirm** the issue is the source of truth. Do not write `spec.md`.
+5.  **Confirm & Exit (Standalone) / Continue (Sub-Flow):**
+    - Confirm the issue is the source of truth. Do **not** write `spec.md`.
+    - **Standalone invocation:** Confirm **no repository files were written or
+      committed** (do **not** proceed to §2.3, §2.4, or §2.5-L). Return the
+      created/linked `PREFIX-XXX` ID(s) and URL(s), state that implementation
+      starts via `/conductor-implement <PREFIX-XXX>`, and ask using a **Yes/No
+      question** whether the user wants to start implementing now (if Yes, hand
+      off to `conductor-implement`, which creates the track on demand).
+    - **Sub-flow invocation (`conductor-implement` Caller-Provided Issue/Epic Fast Path):**
+      Continue to §2.3 and §2.5-L.
 
 ### 2.2-G GitHub specification (GitHub-first only)
 
 Use this section **instead of §2.2** when `conductor/github.md` exists (and
 `linear.md` does not).
 
-1.  **State Your Goal:** Announce that the GitHub issue is the spec. You will
-    gather the same details as a `spec.md`, write them onto the issue
-    body, and keep only a local `plan.md`.
+1.  **State Your Goal:** Announce that the GitHub issue is the spec and **no
+    repository files will be written** (a local track and `plan.md` are created
+    later on demand when running `conductor-implement`). You will gather the
+    same details as a `spec.md` and write them onto the issue body.
 
 2.  **Create or link:**
     -   *Caller-Provided Issue/Epic Fast Path:* When invoked internally by
@@ -217,13 +240,15 @@ Use this section **instead of §2.2** when `conductor/github.md` exists (and
 
 3.  **If Create:**
     - Ask whether this is a **top-level issue** or a **sub-issue** (parent `#N`).
-    - Run the **epic track check** if it is a sub-issue: the parent must have an
-      epic track (`metadata.json.github` = parent id) with one plan phase per
-      sub-issue. Create that epic track first if it is missing.
+    - Do **not** create a local epic track, `conductor/tracks/` directory,
+      `plan.md`, `spec.md`, `.agents/skills/` install, or `git commit` during
+      spec/issue creation (defer the parent epic track check to
+      `conductor-implement`).
     - Draft Overview, Functional Requirements, Acceptance Criteria, and Out of
       Scope using the same questioning rules as §2.2 (one question at a time).
       When creating an epic with child sub-issues in one turn, draft the full
-      batch together.
+      batch together. Keep any temporary `goldfish-review` draft outside the
+      repository (session scratchpad or `/tmp/`).
     - Run **`goldfish-review`** on the drafted issue body (or combined epic +
       sub-issues batch) **before** presenting the draft for Approve/Revise and
       creating the issue. Required for all GitHub epics and issues (top-level
@@ -234,16 +259,17 @@ Use this section **instead of §2.2** when `conductor/github.md` exists (and
     - Create the issue via GitHub MCP, else `gh issue create` (`--parent N` for
       a sub-issue). Defaults: **open**. Map track type → Class label from
       `github.md`.
-    - Record `github` id (`owner/repo#N`) and `github_url`.
+    - Note the created `github` id (`owner/repo#N`) and `github_url` to report
+      back (do not write `metadata.json` yet).
 
 4.  **If Link:**
     - Resolve `#N` from the caller-provided ID, prompt, URL, or user. Fetch
       the issue (MCP, else `gh issue view`, else paste). Restate title, state,
       and acceptance criteria.
-    - If the issue has a parent, run the **epic track check** (ensure the
-      parent epic has a track in `conductor/tracks/*/metadata.json` with
-      `github` = parent id and one plan phase per sub-issue; create that
-      parent epic track first if it is missing).
+    - If the issue has a parent, note the parent epic ID; do **not** create a
+      parent epic track during standalone spec linking (only
+      `conductor-implement` runs the epic track check and creates missing parent
+      epic tracks before starting work).
     - The existing GitHub issue is the defined spec — do **not** force a
       redundant `goldfish-review` pass when the body is complete. If the body
       is too thin to implement, offer to expand/add acceptance criteria on the
@@ -252,7 +278,16 @@ Use this section **instead of §2.2** when `conductor/github.md` exists (and
       unless `"skip goldfish"` is given in the current turn) and get
       **Approve** / **Revise** before editing the issue.
 
-5.  **Confirm** the issue is the source of truth. Do not write `spec.md`.
+5.  **Confirm & Exit (Standalone) / Continue (Sub-Flow):**
+    - Confirm the issue is the source of truth. Do **not** write `spec.md`.
+    - **Standalone invocation:** Confirm **no repository files were written or
+      committed** (do **not** proceed to §2.3, §2.4, or §2.5-G). Return the
+      created/linked `#N` ID(s) and URL(s), state that implementation starts
+      via `/conductor-implement <#N>`, and ask using a **Yes/No question**
+      whether the user wants to start implementing now (if Yes, hand off to
+      `conductor-implement`, which creates the track on demand).
+    - **Sub-flow invocation (`conductor-implement` Caller-Provided Issue/Epic Fast Path):**
+      Continue to §2.3 and §2.5-G.
 
 ### 2.3 Interactive Plan Generation (`plan.md`)
 
@@ -505,7 +540,9 @@ track-opened comment on the GitHub issue.
 
 ### 2.5-L Linear-first track artifacts
 
-Replace §2.5 steps 4–6 when `conductor/linear.md` exists.
+Runs **only** when invoked by `conductor-implement`'s Caller-Provided Issue/Epic
+Fast Path (never on standalone spec/issue creation). Replace §2.5 steps 4–6
+when `conductor/linear.md` exists.
 
 1.  **Write pointer artifacts only:**
     -   `metadata.json`: `{ "track_id", "linear", "linear_url" }` — no `status`,
@@ -528,8 +565,9 @@ Replace §2.5 steps 4–6 when `conductor/linear.md` exists.
 
 ### 2.5-G GitHub-first track artifacts
 
-Replace §2.5 steps 4–6 when `conductor/github.md` exists (and `linear.md` does
-not).
+Runs **only** when invoked by `conductor-implement`'s Caller-Provided Issue/Epic
+Fast Path (never on standalone spec/issue creation). Replace §2.5 steps 4–6
+when `conductor/github.md` exists (and `linear.md` does not).
 
 1.  **Write pointer artifacts only:**
     -   `metadata.json`: `{ "track_id", "github", "github_url" }` — no `status`,
