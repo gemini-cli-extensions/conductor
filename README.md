@@ -228,6 +228,9 @@ components or features by you or anyone on your team.
     context.
 -   **Workflow**: Set team preferences (e.g. TDD, commit strategy). Uses
     `workflow.md` as a customizable template.
+-   **Optional knowledge graph (Graphify)**: Evaluates repository size and
+    structure and, only if you confirm, installs Graphify host wiring, git
+    hooks, and an optional AST-only initial build.
 
 **Generated Artifacts:**
 
@@ -544,6 +547,36 @@ Offline tests:
 ```bash
 uv run --with pytest pytest skills/conductor-setup/tests/ skills/conductor-setup/assets/github/tests/
 ```
+
+--------------------------------------------------------------------------------
+
+## 🕸️ Optional knowledge graph (Graphify)
+
+Graphify (`graphifyy`) is a strictly **opt-in**, third-party external tool — not
+required by Conductor and excluded from `resume.py`'s required setup chain.
+
+During `/conductor:conductor-setup`, Conductor performs a read-only evaluation of
+repository maturity (greenfield vs brownfield), tracked code file count,
+top-level module layout, non-code corpus size (docs, PDFs, diagrams), and
+whether `graphify` is on `PATH`, classifying the fit as **Recommend**,
+**Optional**, or **Skip**. Setup always presents the evaluation and third-party
+disclosure and asks for explicit confirmation before installing anything.
+
+When you confirm installation, setup can:
+
+- Offer to install the `graphifyy` CLI (`uv tool install graphifyy` or
+  `python3 -m pip install graphifyy`) if `graphify` is not yet on `PATH`.
+- Run `graphify <host> install` for your selected host(s) (`antigravity`,
+  `claude`, `cursor`, `gemini`, or `codex`), relying on Graphify's own host
+  rules without modifying other Conductor skills.
+- Install git hooks via `graphify hook install` (plus the `graph.json` merge
+  driver) when `.git/` is present.
+- Offer an optional AST-only initial graph build via `graphify update .` (no LLM
+  cost; run `/graphify` later if you want full semantic extraction of docs or
+  images).
+
+Git hooks refresh code ASTs on commit only (not docs/markdown, and uncommitted
+edits are not indexed yet). Always verify against live files before editing.
 
 --------------------------------------------------------------------------------
 

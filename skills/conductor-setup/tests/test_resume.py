@@ -74,3 +74,10 @@ def test_required_chain_excludes_tracker_files_and_tech_stack_log():
         assert f"'{name}'" not in source
     for name in _REQUIRED_CHAIN:
         assert name in source
+
+
+def test_required_chain_excludes_graphify():
+    """resume.py requires core chain only, never Graphify."""
+    source = Path(resume.__file__).read_text(encoding="utf-8").lower()
+    assert "graphify" not in source
+    assert "graphify-out" not in source

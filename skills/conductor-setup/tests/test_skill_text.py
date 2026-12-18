@@ -658,3 +658,85 @@ def test_goldfish_review_keeps_drafts_outside_repo() -> None:
     assert "outside the repository" in text
     assert "/tmp/goldfish-spec-draft.md" in text
     assert "Tracker-only on spec/issue creation" in text
+
+
+def test_setup_skill_evaluates_optional_graphify() -> None:
+    """conductor-setup evaluates Graphify fit and installs only on consent."""
+    text = _read("conductor-setup", "SKILL.md")
+    overview = text.split("### 1.1 Pre-Initialization Overview", 1)[1].split(
+        "### 1.2", 1
+    )[0]
+    assert "Optional knowledge graph" in overview
+
+    sec_27 = "### 2.7 Optional issue tracker"
+    sec_28 = "### 2.8 Optional knowledge graph (Graphify)"
+    sec_3 = "## 3. The Handshake (Index Generation)"
+    assert sec_27 in text
+    assert sec_28 in text
+    assert sec_3 in text
+    assert text.index(sec_27) < text.index(sec_28) < text.index(sec_3)
+
+    section = text.split(sec_28, 1)[1].split(sec_3, 1)[0]
+    for expected in (
+        "opt-in",
+        "resume.py",
+        "third-party",
+        "graphifyy",
+        "graphify-out/graph.json",
+        "command -v graphify",
+        "graphify hook status",
+        "Recommend",
+        "Optional",
+        "Skip",
+        "uv tool install graphifyy",
+        "python3 -m pip install graphifyy",
+        "graphify <host> install",
+        "graphify antigravity install",
+        "graphify claude install",
+        "graphify cursor install",
+        "graphify gemini install",
+        "graphify codex install",
+        "graphify hook install",
+        "graphify update .",
+        "Always verify against live files before editing",
+    ):
+        assert expected in section, expected
+
+    for other_skill in ("conductor-new-track", "conductor-implement"):
+        assert "graphify" not in _read(other_skill, "SKILL.md").lower(), (
+            other_skill
+        )
+
+
+def test_readme_documents_optional_graphify() -> None:
+    """README documents the optional Graphify evaluation in conductor-setup."""
+    readme = (SKILLS.parent / "README.md").read_text(encoding="utf-8")
+    setup_section = readme.split("### 1. Set Up the Project (Run Once)", 1)[
+        1
+    ].split("**Generated Artifacts:**", 1)[0]
+    assert "Optional knowledge graph (Graphify)" in setup_section
+
+    github_heading = "## 🔗 Optional GitHub-first"
+    graphify_heading = "## 🕸️ Optional knowledge graph (Graphify)"
+    tracker_heading = "## 🧭 Tracker source of truth"
+    assert github_heading in readme
+    assert graphify_heading in readme
+    assert tracker_heading in readme
+    assert (
+        readme.index(github_heading)
+        < readme.index(graphify_heading)
+        < readme.index(tracker_heading)
+    )
+
+    section = readme.split(graphify_heading, 1)[1].split("## ", 1)[0]
+    for expected in (
+        "opt-in",
+        "third-party",
+        "graphifyy",
+        "resume.py",
+        "graphify <host> install",
+        "graphify hook install",
+        "graphify update .",
+        "Always verify against live files",
+    ):
+        assert expected in section, expected
