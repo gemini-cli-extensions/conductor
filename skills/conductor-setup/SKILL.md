@@ -42,7 +42,8 @@ Example (for a new project):
 > 2. **Product Definition:** Defining the vision and tech stack.
 > 3. **Configuration:** Setting up code style guides and workflow.
 > 4. **Optional issue tracker:** Linking tracks to Linear or GitHub Issues (skip to keep file-based specs).
-> 5. **Track Generation:** Defining the first actionable track.
+> 5. **Optional knowledge graph:** Evaluating whether Graphify fits this repository and optionally installing it.
+> 6. **Track Generation:** Defining the first actionable track.
 >
 > Let's get started!"
 
@@ -236,6 +237,55 @@ project may enable **at most one** tracker.
     - Explain the transport ladder: **GitHub MCP → `gh` → ask the user**. Do not install or authenticate GitHub MCP for the user; document that `gh` uses the user's existing GitHub auth.
     - Do **not** also write `linear.md`. Do **not** add a custom GraphQL Python client.
     - **Do not** copy plugin `github-*` skills into `.cursor` / `.claude` / `.agents`. Those skills ship with Conductor and activate when `conductor/github.md` exists.
+
+### 2.8 Optional knowledge graph (Graphify)
+
+Graphify is strictly **opt-in**. Do **not** add Graphify or `graphify-out/` to `resume.py` or the required setup chain, and do **not** add a link to `conductor/index.md` that would dangle when absent. Never halt `conductor-setup` if Graphify is skipped, unavailable, or fails to install.
+
+1. **Existing-setup & CLI check:** Check whether `graphify-out/graph.json` exists in the project root and check CLI availability via `command -v graphify` (do not fail if missing).
+   - If `graphify-out/graph.json` exists (and, when `graphify` is on `PATH`, check `graphify hook status`), report what is already configured and ask a **Yes/No question** whether to keep it as-is (default) or re-run wiring/update. If kept as-is, skip to §3.
+2. **Evaluate project fit (read-only):** Reuse the maturity result from §2 and run a quick read-only count over `git ls-files` (or a directory listing if no tracked files exist yet, respecting `.gitignore` and ignoring `node_modules/`, `dist/`, `build/`, `.git/`, `conductor/`, `graphify-out/`):
+   - Maturity: **Greenfield** vs **Brownfield**
+   - Tracked source/code file count
+   - Distinct top-level code/module directories (e.g. `src/`, `app/`, `packages/`, `services/`, `lib/`)
+   - Non-code knowledge corpus count (docs/markdown beyond `README.md`, PDFs, images/diagrams)
+   - CLI status (`graphify` found on `PATH` or missing)
+
+   Classify into one of three recommendations:
+   - **Recommend:** Brownfield AND at least one of: `>= 50` tracked code files; OR `>= 3` distinct top-level code/module directories with `>= 25` tracked code files; OR `>= 10` non-code docs/PDFs/diagrams alongside code.
+   - **Optional:** Brownfield below the **Recommend** thresholds (e.g., `15–49` code files) where direct file reads and search usually suffice unless frequent multi-agent runs are expected.
+   - **Skip:** Greenfield (no application codebase yet) OR small brownfield repository (`< 15` code files).
+3. **Present evaluation & confirm (always confirm before installing):**
+   - Present the observed signals and the classification (**Recommend**, **Optional**, or **Skip**) with a brief rationale.
+   - Include the third-party trust disclosure: *"Note: Graphify (`graphifyy`) is a third-party external tool, not part of Conductor. It is optional and not required for Conductor."*
+   - Include the staleness note: *"`graphify hook install` refreshes code ASTs on commit only (not docs/markdown; uncommitted edits are not indexed yet). Always verify against live files before editing."*
+   - Ask a **single-choice question** following the Interaction Protocol (recommended option first with `(Recommended: *<reason>*)`, plus `Other (User-defined input)`):
+     - When **Recommend**:
+       - `Install and configure Graphify (Recommended: *<reason>*)`
+       - `Skip`
+       - `Other (User-defined input)`
+     - When **Optional** or **Skip**:
+       - `Skip (Recommended: *<reason>*)`
+       - `Install and configure Graphify anyway`
+       - `Other (User-defined input)`
+   - If **Skip**, write nothing Graphify-related and continue to §3.
+4. **Install & configure (only on explicit user approval):**
+   - **4a. CLI install (only if `command -v graphify` returned nothing):** Explain that the third-party PyPI package `graphifyy` will be installed, and ask a **single-choice question** before running it:
+     - `Install via uv tool install graphifyy` (mark `(Recommended: *isolated tool install*)` when `command -v uv` succeeds)
+     - `Install via python3 -m pip install graphifyy`
+     - `Skip CLI install (print commands and exit this step)`
+     - `Other (User-defined input)`
+     If skipped, print both commands and continue to §3. Otherwise run the chosen command and re-check `command -v graphify`; if still missing or the command fails, print the error / `PATH` reminder and continue to §3 without halting.
+   - **4b. Host wiring (`graphify <host> install`):** Ask a **multiple-choice question** for which host integration(s) to install (marking the active host `(Recommended: *matches current session host*)`), plus `Skip host wiring`:
+     - `antigravity` → `graphify antigravity install` (`.agents/rules`, `.agents/workflows`, skill)
+     - `claude` → `graphify claude install` (`CLAUDE.md` section + `PreToolUse` hook)
+     - `cursor` → `graphify cursor install` (`.cursor/rules/graphify.mdc`)
+     - `gemini` → `graphify gemini install` (`GEMINI.md` section + `BeforeTool` hook)
+     - `codex` → `graphify codex install` (`AGENTS.md` section)
+     Run `graphify <host> install` for each selected host from the project root and report which files were written. (Rely on Graphify's own host rules; do not modify `conductor-new-track` or `conductor-implement`.)
+   - **4c. Git hooks (`graphify hook install`):** If `.git/` exists, explain that `graphify hook install` adds `post-commit`/`post-checkout` AST refresh hooks and a union merge driver for `graph.json` (appending to existing hooks), then run `graphify hook install` and confirm it succeeded (if it fails, report and continue). If `.git/` does not exist, skip with a note.
+   - **4d. Optional initial AST-only build (`graphify update .`):** Ask a **Yes/No question**: *"Run an initial AST-only graph build now (`graphify update .`)? This extracts code structure with no LLM cost; run `/graphify` later for full semantic extraction of docs/images."* On **Yes**, run `graphify update .` and report the summary (or report any error and continue without halting). On **No**, skip and note they can run it later.
+   - **Staging note:** Remind the user that `graphify-out/` can be either committed (supported by the hook's merge driver) or added to `.gitignore`. Section 3's commit stages only `conductor/`; any Graphify output or host files outside `conductor/` are left unstaged for the user to inspect, commit, or ignore.
 
 ## 3. The Handshake (Index Generation)
 
