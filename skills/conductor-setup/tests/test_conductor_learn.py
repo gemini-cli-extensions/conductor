@@ -1061,3 +1061,79 @@ def test_conductor_learn_skill_frontmatter_and_flows() -> None:
     for snippet in forbidden:
         assert snippet not in text, f"unexpected forbidden text: {snippet!r}"
 
+
+def test_regex_fullmatch_rejects_trailing_newline(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """R1: fullmatch must reject trailing newlines in ID, date, separator."""
+    with pytest.raises(ls.StoreError):
+        ls._validate_lesson_id("L-0123abcd\n")
+
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    for argv in (
+        [
+            "set-status",
+            "--workspace",
+            str(ws),
+            "--id",
+            "L-0123abcd\n",
+            "--status",
+            "paused",
+        ],
+        [
+            "add",
+            "--workspace",
+            str(ws),
+            "--scope",
+            "project",
+            "--words",
+            "w",
+            "--rule",
+            "r",
+            "--overrides",
+            "L-0123abcd\n",
+        ],
+    ):
+        code, _, _ = _run_lessons(argv, capsys)
+        assert code == 1, f"expected exit 1 for {argv}"
+
+    assert ls._DATE_RE.fullmatch("2026-12-21") is not None
+    assert ls._DATE_RE.fullmatch("2026-12-21\n") is None
+
+    assert dl._is_separator_row(["---"] * len(dl._COLUMNS)) is True
+    assert dl._is_separator_row(["---\n"] * len(dl._COLUMNS)) is False
+
+
+def test_parse_milestones_backtick_forms(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """R2: handle per-token and outer-wrapped backtick milestone lists."""
+    assert ls._parse_milestones("`10`, `20`") == [10, 20]
+    assert ls._parse_milestones("`20`, `10`") == [10, 20]
+    assert ls._parse_milestones("`10, 20`") == [10, 20]
+    assert ls._parse_milestones("10, 20") == [10, 20]
+    assert ls._parse_milestones("`10`, 20") == [10, 20]
+    assert ls._parse_milestones("10, `20`") == [10, 20]
+    assert ls._parse_milestones("`10`") == [10]
+    assert ls._parse_milestones("`none`") == []
+    assert ls._parse_milestones("none") == []
+
+    for bad in ("``10``", "`10`, `20", "`10, 99`", "``", "`10`, ` `"):
+        with pytest.raises(ls.StoreError):
+            ls._parse_milestones(bad)
+
+    for raw_val in ("`10`, `20`", "`10, 20`"):
+        ws = tmp_path / f"ws-{len(raw_val)}"
+        md = ws / "conductor" / "lessons.md"
+        md.parent.mkdir(parents=True, exist_ok=True)
+        md.write_text(
+            f"# Conductor Lessons\n\n- **Offered Milestones:** {raw_val}\n",
+            encoding="utf-8",
+        )
+        code, out, err = _run_lessons(
+            ["effective", "--workspace", str(ws)], capsys
+        )
+        assert code == 0, err
+        assert json.loads(out)["offered_milestones"] == [10, 20]
+

@@ -131,7 +131,7 @@ def _validate_lesson_id(value: str, flag_name: str = "--id") -> str:
     Raises:
         StoreError: If the ID does not match the required format.
     """
-    if not _ID_RE.match(value):
+    if not _ID_RE.fullmatch(value):
         raise StoreError(
             f"{flag_name} must match L-<8 lowercase hex chars>, got {value!r}"
         )
@@ -244,13 +244,20 @@ def _parse_milestones(raw: str) -> list[int]:
     Raises:
         StoreError: If the value contains invalid milestone tokens.
     """
-    cleaned = _strip_single_backticks(raw)
-    if not cleaned:
+    text = raw.strip()
+    if (
+        len(text) >= 2
+        and text.startswith("`")
+        and text.endswith("`")
+        and "`" not in text[1:-1]
+    ):
+        text = text[1:-1].strip()
+    if not text:
         raise StoreError("Offered Milestones must not be empty")
-    if cleaned.lower() == "none":
+    if text.lower() == "none":
         return []
     found: set[int] = set()
-    for part in cleaned.split(","):
+    for part in text.split(","):
         token = _strip_single_backticks(part)
         if not token.isdigit():
             raise StoreError(f"invalid milestone token: {part!r}")
@@ -332,7 +339,7 @@ def _parse_entry(
             )
 
     updated = _strip_single_backticks(fields["Updated"])
-    if not _DATE_RE.match(updated):
+    if not _DATE_RE.fullmatch(updated):
         raise StoreError(
             f"{path}: lesson {entry_id} has invalid Updated date {updated!r}"
         )
