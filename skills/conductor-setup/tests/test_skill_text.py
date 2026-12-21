@@ -809,3 +809,52 @@ def test_lifecycle_skills_wire_lessons_autonomy_and_decision_log() -> None:
         "30",
     ):
         assert expected in rule_text, f"antigravity rule missing {expected}"
+
+
+def test_readme_documents_workflow_lessons_and_graduated_autonomy() -> None:
+    """CON-52: README documents lessons/autonomy without fork-only leaks."""
+    readme = (SKILLS.parent / "README.md").read_text(encoding="utf-8")
+    turn_heading = "## 🚦 Turn status and external waits"
+    lessons_heading = "## 🧠 Workflow lessons & graduated autonomy"
+    fixes_heading = "## 💡 Best Practices for Task Corrections"
+    assert turn_heading in readme
+    assert lessons_heading in readme
+    assert fixes_heading in readme
+    assert (
+        readme.index(turn_heading)
+        < readme.index(lessons_heading)
+        < readme.index(fixes_heading)
+    )
+
+    section = readme.split(lessons_heading, 1)[1].split("\n## ", 1)[0]
+    for expected in (
+        "conductor-learn",
+        "conductor/lessons.md",
+        "~/.agents/conductor-lessons.md",
+        "Autonomy Policy",
+        "Hard Escalation Boundary",
+        "Same-Stop Anti-Loop Rule",
+        "decisions.md",
+    ):
+        assert expected in section, f"lessons section missing {expected}"
+
+    cmd_section = readme.split("## 📋 Commands Reference", 1)[1].split(
+        "## ", 1
+    )[0]
+    learn_rows = [
+        line
+        for line in cmd_section.splitlines()
+        if "/conductor:conductor-learn" in line
+    ]
+    assert len(learn_rows) == 1
+    learn_row = learn_rows[0]
+
+    fork_only = (
+        "skill-gap-review",
+        "conductor-sweep",
+        "stay-on-current-branch",
+        "gcp-dev",
+    )
+    for term in fork_only:
+        assert term not in section, f"fork-only leak in section: {term}"
+        assert term not in learn_row, f"fork-only leak in row: {term}"
