@@ -188,7 +188,7 @@ def _is_separator_row(cells: list[str]) -> bool:
     Returns:
         True when every cell matches a Markdown delimiter cell.
     """
-    return all(_SEPARATOR_CELL_RE.match(cell) for cell in cells)
+    return all(_SEPARATOR_CELL_RE.fullmatch(cell) for cell in cells)
 
 
 def _format_row(row: dict[str, str]) -> str:
