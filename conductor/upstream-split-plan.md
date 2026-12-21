@@ -16,6 +16,7 @@ Fork-only paths (from [FORK.md](./FORK.md)):
 ```
 conductor/  gcp-dev/  scripts/linear_cli.py  scripts/linear_create_issue.py  scripts/conductor_reconcile.py
 .claude-plugin/marketplace.json  (gcp-dev entry only)
+skills/conductor-sweep/
 ```
 
 ## Commit classification (upstream/main..main, merges excluded)
@@ -77,7 +78,7 @@ Add the attribution lines to any rewritten message (e.g. 4c5041c's prefix).
 
 ```bash
 git diff --name-only upstream/main...HEAD \
-  | grep -E '^(conductor/|gcp-dev/|scripts/(linear_|conductor_)|\.claude-plugin/marketplace\.json|skills/(stay-on-current-branch|skill-gap-review)/)' \
+  | grep -E '^(conductor/|gcp-dev/|scripts/(linear_|conductor_)|\.claude-plugin/marketplace\.json|skills/(stay-on-current-branch|skill-gap-review|conductor-sweep)/)' \
   && echo LEAK || echo clean
 git diff upstream/main...HEAD -- VERSION .cursor-plugin/plugin.json   # expect empty
 python -m pytest skills/                                              # setup asset tests
@@ -112,4 +113,5 @@ stay fork-only.
 - Add `VERSION` and `.cursor-plugin/plugin.json` version to "must not appear" (or "upstream-owned").
 - Extend the quick-check grep to include `gcp-dev/` and `marketplace.json`.
 - ~~Record the decision on `skill-gap-review` / `stay-on-current-branch`~~ — done: fork-only for now.
+- ~~Record the decision on `skills/conductor-sweep/`~~ — done: registered as fork-only in `FORK.md` (`CON-53`).
 - Going forward: keep `conductor/` edits in their own `chore(conductor)` commits so no new mixed commits appear.

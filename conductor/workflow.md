@@ -273,19 +273,19 @@ Before marking any task complete, verify:
 
 ```bash
 # No package install required for Markdown skills.
-# Tracker tests: uv run --with pytest pytest skills/conductor-setup/tests/ skills/conductor-setup/assets/github/tests/ skills/conductor-setup/assets/linear/tests/
+# Tracker tests: uv run --with pytest pytest skills/conductor-setup/tests/ skills/conductor-setup/assets/github/tests/ skills/conductor-setup/assets/linear/tests/ skills/conductor-sweep/tests/
 ```
 
 ### Daily Development
 
 ```bash
-uv run --with pytest pytest skills/conductor-setup/tests/ skills/conductor-setup/assets/github/tests/ skills/conductor-setup/assets/linear/tests/
+uv run --with pytest pytest skills/conductor-setup/tests/ skills/conductor-setup/assets/github/tests/ skills/conductor-setup/assets/linear/tests/ skills/conductor-sweep/tests/
 ```
 
 ### Before Committing
 
 ```bash
-uv run --with pytest pytest skills/conductor-setup/tests/ skills/conductor-setup/assets/github/tests/ skills/conductor-setup/assets/linear/tests/
+uv run --with pytest pytest skills/conductor-setup/tests/ skills/conductor-setup/assets/github/tests/ skills/conductor-setup/assets/linear/tests/ skills/conductor-sweep/tests/
 ```
 
 ## Testing Requirements
