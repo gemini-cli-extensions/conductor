@@ -167,6 +167,7 @@ def test_collect_conductor_tracker_ok_and_epics_simultaneously(
 
     def fake_run(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess:
         calls.append(cmd)
+        assert kwargs.get("timeout") == gate.RECONCILE_TIMEOUT_SECONDS
         return _proc(0, stdout=json.dumps(_sample_report()))
 
     monkeypatch.setattr(subprocess, "run", fake_run)
@@ -966,6 +967,41 @@ def test_ensure_git_exclude_idempotent(tmp_path: Path) -> None:
     assert not (ws / ".gitignore").exists()
 
 
+def test_ensure_git_exclude_preserves_non_utf8_and_unreadable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ws = _make_workspace(tmp_path / "nonutf8", git_info=True)
+    exclude = ws / ".git" / "info" / "exclude"
+    original = b"# local\xff\xfe\n*.log\x80"
+    exclude.write_bytes(original)
+
+    assert gate.ensure_git_exclude(ws) is True
+    expected = original + b"\n.conductor-sweep/\n"
+    assert exclude.read_bytes() == expected
+    assert gate.ensure_git_exclude(ws) is False
+    assert exclude.read_bytes() == expected
+
+    ws_nl = _make_workspace(tmp_path / "nonutf8_nl", git_info=True)
+    nl_exclude = ws_nl / ".git" / "info" / "exclude"
+    nl_original = b"*.log\xff\n"
+    nl_exclude.write_bytes(nl_original)
+    assert gate.ensure_git_exclude(ws_nl) is True
+    assert nl_exclude.read_bytes() == nl_original + b".conductor-sweep/\n"
+
+    # Unreadable existing file returns False without overwriting bytes.
+    ws_err = _make_workspace(tmp_path / "unreadable", git_info=True)
+    err_exclude = ws_err / ".git" / "info" / "exclude"
+    err_exclude.write_bytes(original)
+
+    def raise_oserror(self: Path) -> bytes:
+        raise PermissionError("denied")
+
+    with monkeypatch.context() as mp:
+        mp.setattr(Path, "read_bytes", raise_oserror)
+        assert gate.ensure_git_exclude(ws_err) is False
+    assert err_exclude.read_bytes() == original
+
+
 def test_cli_dry_run_zero_writes(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -1132,7 +1168,9 @@ def _http_error(
         if body is not None
         else None
     )
-    return urllib.error.HTTPError(url, code, f"HTTP {code}", None, fp)  # type: ignore[arg-type]
+    return urllib.error.HTTPError(  # type: ignore[arg-type]
+        url, code, f"HTTP {code}", None, fp
+    )
 
 
 def _set_ls_env(
@@ -1203,7 +1241,11 @@ def test_check_unchanged_fingerprint_skip_and_force(
     state_dir.mkdir()
     snap = {
         "conductor": gate.collect_conductor_state(ws),
-        "github_prs": {"status": "skipped", "reason": "skipped via --skip-gh", "prs": []},
+        "github_prs": {
+            "status": "skipped",
+            "reason": "skipped via --skip-gh",
+            "prs": [],
+        },
         "conversations": {
             "status": "skipped",
             "reason": "skipped via --skip-conversations",
@@ -1583,7 +1625,10 @@ def test_dispatch_agentapi_new_conversation_fallback(
     monkeypatch.setattr(
         subprocess,
         "run",
-        lambda cmd, **kw: (seen.append(cmd), _proc(0, '{"id": "conv-json"}'))[1],
+        lambda cmd, **kw: (
+            seen.append(cmd),
+            _proc(0, '{"id": "conv-json"}'),
+        )[1],
     )
     res_json = gate.dispatch_sweep_conversation(ws, "p1", "flash", "old-id")
     assert res_json == {
@@ -1732,7 +1777,12 @@ def test_build_sweep_prompt_self_contained_and_lessons_hook(
             "failed_runs": [{"run_id": 77, "name": "CI", "url": "u"}],
         }
     ]
-    delta = {"issues": [], "epics": [], "prs": [{"number": 9}], "conversations": []}
+    delta = {
+        "issues": [],
+        "epics": [],
+        "prs": [{"number": 9}],
+        "conversations": [],
+    }
     cfg = {"action_mode": "safe_nudges", "focus": "pinned"}
 
     prompt_no_lessons = gate.build_sweep_prompt(

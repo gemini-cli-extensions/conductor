@@ -71,6 +71,7 @@ CREATE_CONVERSATION_PATH = (
 )
 LS_TIMEOUT_SECONDS = 5
 GH_TIMEOUT_SECONDS = 30
+RECONCILE_TIMEOUT_SECONDS = 90
 AGENTAPI_TIMEOUT_SECONDS = 30
 LESSONS_TIMEOUT_SECONDS = 10
 MAX_LESSONS = 20
@@ -249,8 +250,10 @@ def _canonical_json(value: Any) -> str:
 def ensure_git_exclude(workspace: Path) -> bool:
     """Ensures ``.conductor-sweep/`` is listed in ``.git/info/exclude``.
 
-    Does nothing when ``<workspace>/.git/info`` is not a directory or when
-    the entry is already present. Never edits tracked ``.gitignore``.
+    Does nothing when ``<workspace>/.git/info`` is not a directory, when
+    an existing ``exclude`` file cannot be read, or when the entry is
+    already present. Appends bytes verbatim to preserve non-UTF-8 entries
+    and never edits tracked ``.gitignore``.
 
     Args:
         workspace: Project workspace root path.
@@ -262,21 +265,20 @@ def ensure_git_exclude(workspace: Path) -> bool:
     if not git_info.is_dir():
         return False
     exclude_path = git_info / "exclude"
-    existing = ""
+    entry = GIT_EXCLUDE_ENTRY.encode("utf-8")
+    raw = b""
     if exclude_path.is_file():
         try:
-            existing = exclude_path.read_text(encoding="utf-8")
-        except _READ_ERRORS:
-            existing = ""
-    lines = [line.strip() for line in existing.splitlines()]
-    if GIT_EXCLUDE_ENTRY in lines:
+            raw = exclude_path.read_bytes()
+        except OSError:
+            return False
+    if any(line.strip() == entry for line in raw.splitlines()):
         return False
-    prefix = existing
-    if prefix and not prefix.endswith("\n"):
-        prefix += "\n"
-    exclude_path.write_text(
-        f"{prefix}{GIT_EXCLUDE_ENTRY}\n", encoding="utf-8"
-    )
+    addition = entry + b"\n"
+    if raw and not raw.endswith(b"\n"):
+        addition = b"\n" + addition
+    with exclude_path.open("ab") as handle:
+        handle.write(addition)
     return True
 
 
@@ -592,7 +594,7 @@ def collect_conductor_state(
             capture_output=True,
             text=True,
             check=False,
-            timeout=GH_TIMEOUT_SECONDS,
+            timeout=RECONCILE_TIMEOUT_SECONDS,
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
         return {"status": "api_error", "reason": str(exc), **base}
