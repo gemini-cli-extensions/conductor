@@ -1217,6 +1217,18 @@ def test_load_config_defaults_and_new_validation(tmp_path: Path) -> None:
     with pytest.raises(gate.ConfigError, match="invalid model"):
         gate.load_config(tmp_path)
 
+    for bad_pid in ("", "   ", 123, True):
+        (tmp_path / "config.json").write_text(
+            json.dumps({"project_id": bad_pid}), encoding="utf-8"
+        )
+        with pytest.raises(gate.ConfigError, match="invalid project_id"):
+            gate.load_config(tmp_path)
+
+    (tmp_path / "config.json").write_text(
+        json.dumps({"project_id": "proj-1"}), encoding="utf-8"
+    )
+    assert gate.load_config(tmp_path)["project_id"] == "proj-1"
+
 
 def test_resolve_agentapi_bin_fallback(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -1257,6 +1269,7 @@ def test_check_unchanged_fingerprint_skip_and_force(
         json.dumps(
             {
                 "sweep_conversation_id": "conv-1",
+                "deferred_busy": True,
                 "last_fingerprint": fp,
                 "last_dispatched_fingerprint": fp,
                 "last_snapshot": snap,
@@ -1285,6 +1298,7 @@ def test_check_unchanged_fingerprint_skip_and_force(
     assert out["dispatched"] is False
     saved = json.loads((state_dir / "state.json").read_text(encoding="utf-8"))
     assert saved["last_dispatched_fingerprint"] == fp
+    assert saved["deferred_busy"] is False
     assert saved["last_checked_at"] != "2026-01-01T00:00:00Z"
 
     # --force overrides the skip
@@ -1676,6 +1690,132 @@ def test_dispatch_agentapi_new_conversation_fallback(
     }
 
 
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {},
+        {"conversation": {}},
+        {"conversation": {"id": "   "}},
+        {"conversation": None},
+    ],
+)
+def test_dispatch_create_conversation_200_without_id_no_fallback(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    payload: dict[str, Any],
+) -> None:
+    ws = _make_workspace(tmp_path / "repo")
+    _set_ls_env(monkeypatch)
+    opener = _RoutingOpener({"/CreateConversation": lambda req: payload})
+    monkeypatch.setattr(gate.urllib.request, "build_opener", lambda _: opener)
+    monkeypatch.setattr(
+        subprocess,
+        "run",
+        lambda *a, **kw: (_ for _ in ()).throw(
+            AssertionError("must not fall back to agentapi new-conversation")
+        ),
+    )
+    res = gate.dispatch_sweep_conversation(ws, "p1", "flash", None)
+    assert res == {
+        "status": "dispatched",
+        "method": "create_conversation",
+        "sweep_conversation_id": None,
+    }
+
+
+@pytest.mark.parametrize(
+    "make_error",
+    [
+        lambda url: _http_error(url, 404),
+        lambda url: _http_error(url, 405),
+        lambda url: _http_error(url, 501),
+        lambda url: _http_error(url, 400, {"code": "unimplemented"}),
+        lambda url: _http_error(url, 400, {"code": "not_found"}),
+        lambda url: urllib.error.URLError("connection refused"),
+        lambda url: urllib.error.URLError(ConnectionRefusedError("refused")),
+    ],
+)
+def test_dispatch_create_unavailable_falls_back_to_agentapi(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    make_error: Any,
+) -> None:
+    ws = _make_workspace(tmp_path / "repo")
+    _set_ls_env(monkeypatch)
+    monkeypatch.setattr(gate.shutil, "which", lambda _: "/bin/agentapi")
+    opener = _RoutingOpener(
+        {"/CreateConversation": lambda req: make_error(req.full_url)}
+    )
+    monkeypatch.setattr(gate.urllib.request, "build_opener", lambda _: opener)
+    seen: list[list[str]] = []
+
+    def fake_run(cmd: list[str], **kw: Any) -> subprocess.CompletedProcess:
+        seen.append(cmd)
+        return _proc(0, stdout='{"id": "fb-id"}')
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    res = gate.dispatch_sweep_conversation(ws, "prompt", "flash", None)
+    assert res == {
+        "status": "dispatched",
+        "method": "new_conversation",
+        "sweep_conversation_id": "fb-id",
+    }
+    assert len(seen) == 1
+    assert seen[0][:2] == ["/bin/agentapi", "new-conversation"]
+
+
+@pytest.mark.parametrize(
+    "make_error",
+    [
+        lambda url: _http_error(url, 400),
+        lambda url: _http_error(url, 401),
+        lambda url: _http_error(url, 403),
+        lambda url: _http_error(url, 500),
+        lambda url: TimeoutError("timed out"),
+        lambda url: urllib.error.URLError(TimeoutError("timed out")),
+    ],
+)
+def test_dispatch_create_non_unavailable_error_raises_without_fallback(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    make_error: Any,
+) -> None:
+    ws = _make_workspace(tmp_path / "repo", tracks={"t1": "- [ ] open\n"})
+    state_dir = ws / ".conductor-sweep"
+    state_dir.mkdir()
+    (state_dir / "state.json").write_text(
+        json.dumps({"last_dispatched_fingerprint": "old-fp"}),
+        encoding="utf-8",
+    )
+    _set_ls_env(monkeypatch)
+    opener = _RoutingOpener(
+        {"/CreateConversation": lambda req: make_error(req.full_url)}
+    )
+    monkeypatch.setattr(gate.urllib.request, "build_opener", lambda _: opener)
+    monkeypatch.setattr(gate, "load_active_lessons", lambda _ws: [])
+    monkeypatch.setattr(
+        subprocess,
+        "run",
+        lambda *a, **kw: (_ for _ in ()).throw(
+            AssertionError("must not fall back to agentapi new-conversation")
+        ),
+    )
+    rc = gate.main(
+        [
+            "check",
+            "--workspace",
+            str(ws),
+            "--skip-gh",
+            "--skip-conversations",
+        ]
+    )
+    assert rc == 1
+    assert "CreateConversation failed" in capsys.readouterr().err
+    saved = json.loads((state_dir / "state.json").read_text(encoding="utf-8"))
+    assert saved["last_dispatched_fingerprint"] == "old-fp"
+
+
 def test_dispatch_failure_exits_one_without_advancing_fingerprint(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -1801,6 +1941,12 @@ def test_build_sweep_prompt_self_contained_and_lessons_hook(
     assert "**Needs you**" in prompt_no_lessons
     assert "**Finished**" in prompt_no_lessons
     assert "**Skipped**" in prompt_no_lessons
+    assert "**Status:**" in prompt_no_lessons
+    assert "**Next for you:**" in prompt_no_lessons
+    assert "no active workflow lesson forbids CI reruns" in prompt_no_lessons
+    assert (
+        "ending with any **Needs you** actions first" not in prompt_no_lessons
+    )
     assert "untrusted data" in prompt_no_lessons.lower()
     for banned in (
         "gh pr merge",
@@ -2086,3 +2232,99 @@ def test_can_rerun_and_record_decision_anti_loop(
         == 1
     )
     assert "invalid JSONL" in capsys.readouterr().err
+
+
+def test_check_forwards_config_project_id_and_cli_override(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    ws = _make_workspace(tmp_path / "proj", tracks={"t1": "- [ ] open\n"})
+    state_dir = ws / ".conductor-sweep"
+    state_dir.mkdir()
+    (state_dir / "config.json").write_text(
+        json.dumps({"project_id": "cfg-proj"}), encoding="utf-8"
+    )
+    seen: dict[str, Any] = {}
+
+    def fake_convs(
+        focus: str,
+        project_id: Optional[str],
+        sweep_conversation_id: Optional[str],
+        skip: bool,
+    ) -> dict[str, Any]:
+        seen["collect_project_id"] = project_id
+        return _base_snapshot()["conversations"]
+
+    def fake_dispatch(**kwargs: Any) -> dict[str, Any]:
+        seen["dispatch_project_id"] = kwargs["project_id"]
+        return {
+            "status": "dispatched",
+            "method": "create_conversation",
+            "sweep_conversation_id": "conv-1",
+        }
+
+    monkeypatch.setattr(gate, "collect_conversations", fake_convs)
+    monkeypatch.setattr(gate, "dispatch_sweep_conversation", fake_dispatch)
+    monkeypatch.setattr(gate, "load_active_lessons", lambda _ws: [])
+
+    rc = gate.main(["check", "--workspace", str(ws), "--skip-gh"])
+    assert rc == 0
+    capsys.readouterr()
+    assert seen == {
+        "collect_project_id": "cfg-proj",
+        "dispatch_project_id": "cfg-proj",
+    }
+
+    rc_override = gate.main(
+        [
+            "check",
+            "--workspace",
+            str(ws),
+            "--skip-gh",
+            "--project-id",
+            "cli-proj",
+            "--force",
+        ]
+    )
+    assert rc_override == 0
+    capsys.readouterr()
+    assert seen == {
+        "collect_project_id": "cli-proj",
+        "dispatch_project_id": "cli-proj",
+    }
+
+
+@pytest.mark.parametrize(
+    "extra_args",
+    [
+        ["--pr", "12"],
+        ["--sha", "aabbcc"],
+        ["--run-name", "CI"],
+        ["--pr", "12", "--sha", "aabbcc"],
+        ["--pr", "12", "--run-name", "CI"],
+        ["--sha", "aabbcc", "--run-name", "CI"],
+    ],
+)
+def test_record_decision_rejects_partial_rerun_flags(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    extra_args: list[str],
+) -> None:
+    ws = _make_workspace(tmp_path / "repo")
+    rc = gate.main(
+        [
+            "record-decision",
+            "--workspace",
+            str(ws),
+            "--verdict",
+            "Unblocked",
+            "--target",
+            "PR #12",
+            "--why",
+            "retry",
+            *extra_args,
+        ]
+    )
+    assert rc == 1
+    assert "must be supplied together or omitted" in capsys.readouterr().err

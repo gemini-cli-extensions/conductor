@@ -135,6 +135,10 @@ class DispatchError(RuntimeError):
     """Failed to dispatch a sweep turn via LS RPC or ``agentapi`` (exit 1)."""
 
 
+_UNAVAILABLE_HTTP_STATUSES = frozenset((404, 405, 501))
+_UNAVAILABLE_CONNECT_CODES = frozenset(("unimplemented", "not_found"))
+
+
 class _LsRpcError(RuntimeError):
     """Error raised when a Language Server Connect RPC call fails."""
 
@@ -143,6 +147,7 @@ class _LsRpcError(RuntimeError):
         message: str,
         http_status: Optional[int] = None,
         connect_code: Optional[str] = None,
+        is_unavailable: bool = False,
     ) -> None:
         """Initializes an RPC error with optional HTTP/Connect metadata.
 
@@ -150,10 +155,13 @@ class _LsRpcError(RuntimeError):
             message: Human-readable error detail.
             http_status: HTTP status code if an ``HTTPError`` occurred.
             connect_code: Connect error ``code`` string if present in body.
+            is_unavailable: True on connection-level failure before a request
+                could reach the server (not timeouts or mid-response resets).
         """
         super().__init__(message)
         self.http_status = http_status
         self.connect_code = connect_code
+        self.is_unavailable = is_unavailable
 
 
 def _is_not_found_error(exc: _LsRpcError) -> bool:
@@ -166,6 +174,23 @@ def _is_not_found_error(exc: _LsRpcError) -> bool:
         True when the conversation or resource was not found.
     """
     return exc.http_status == 404 or exc.connect_code == "not_found"
+
+
+def _is_create_unavailable_error(exc: _LsRpcError) -> bool:
+    """Reports whether ``CreateConversation`` failed because it is unavailable.
+
+    Args:
+        exc: Caught ``_LsRpcError`` instance.
+
+    Returns:
+        True for connection-level unavailability, HTTP 404/405/501, or
+        Connect ``unimplemented``/``not_found`` errors.
+    """
+    return (
+        exc.is_unavailable
+        or exc.http_status in _UNAVAILABLE_HTTP_STATUSES
+        or exc.connect_code in _UNAVAILABLE_CONNECT_CODES
+    )
 
 
 class _Parser(argparse.ArgumentParser):
@@ -381,6 +406,12 @@ def load_config(state_dir: Path) -> dict[str, Any]:
         model = data["model"]
         if not isinstance(model, str) or not model.strip():
             raise ConfigError(f"invalid model in {CONFIG_FILE}: {model!r}")
+    if "project_id" in data and data["project_id"] is not None:
+        project_id = data["project_id"]
+        if not isinstance(project_id, str) or not project_id.strip():
+            raise ConfigError(
+                f"invalid project_id in {CONFIG_FILE}: {project_id!r}"
+            )
     extras = {
         key: value
         for key, value in data.items()
@@ -956,15 +987,27 @@ def _ls_rpc_post(
         raise _LsRpcError(
             str(exc), http_status=exc.code, connect_code=code
         ) from exc
+    except urllib.error.URLError as exc:
+        is_unavail = not isinstance(
+            exc.reason,
+            (
+                TimeoutError,
+                ConnectionResetError,
+                BrokenPipeError,
+                http.client.HTTPException,
+            ),
+        )
+        raise _LsRpcError(str(exc), is_unavailable=is_unavail) from exc
     except (
-        urllib.error.URLError,
         http.client.HTTPException,
         TimeoutError,
         OSError,
         json.JSONDecodeError,
         UnicodeDecodeError,
     ) as exc:
-        raise _LsRpcError(str(exc)) from exc
+        raise _LsRpcError(
+            str(exc), is_unavailable=isinstance(exc, ConnectionRefusedError)
+        ) from exc
     if not isinstance(parsed, dict):
         raise _LsRpcError(f"{path} response must be a JSON object")
     return parsed
@@ -1777,8 +1820,9 @@ def build_sweep_prompt(
             "",
             "## Verdict Rules",
             "- **Unblocked**: Safe, deterministic unblock executed (only "
-            "when `action_mode` is `safe_nudges` and `can-rerun` returns "
-            "`\"allowed\": true`, such as a single CI rerun via "
+            "when `action_mode` is `safe_nudges`, `can-rerun` returns "
+            "`\"allowed\": true`, and no active workflow lesson forbids CI "
+            "reruns, such as a single CI rerun via "
             "`gh run rerun <run_id> --failed` for a new `(pr, sha, "
             "run_name)`).",
             "- **Needs you**: Blocked item, failing CI repeated at the same "
@@ -1815,8 +1859,15 @@ def build_sweep_prompt(
             '[--pr <PR_INT> --sha <HEAD_HEX> --run-name "<RUN_NAME>"]',
             "```",
             "",
-            "Report each item concisely using the verdict labels above, "
-            "ending with any **Needs you** actions first.",
+            "## Reporting Format",
+            "Start every reply with the 2-line header:",
+            "- `**Status:**` `Running — <in-flight work>` | "
+            "`Needs you — <blocker or parked item>` | `Done`",
+            "- `**Next for you:**` `<concrete action or Nothing owed>`",
+            "",
+            "Then highlight any **Needs you** actions first in the digest, "
+            "and report each remaining item concisely using the verdict "
+            "labels above.",
         ]
     )
     return "\n".join(sections) + "\n"
@@ -2001,18 +2052,26 @@ def dispatch_sweep_conversation(
             resp = _ls_rpc_post(
                 address, token, CREATE_CONVERSATION_PATH, create_body
             )
-        except _LsRpcError:
-            pass
+        except _LsRpcError as exc:
+            if not _is_create_unavailable_error(exc):
+                raise DispatchError(
+                    f"CreateConversation failed: {exc}"
+                ) from exc
         else:
             raw_conv = resp.get("conversation", resp)
-            if isinstance(raw_conv, dict):
-                new_id = raw_conv.get("id")
-                if isinstance(new_id, str) and new_id.strip():
-                    return {
-                        "status": "dispatched",
-                        "method": "create_conversation",
-                        "sweep_conversation_id": new_id.strip(),
-                    }
+            new_id = (
+                raw_conv.get("id") if isinstance(raw_conv, dict) else None
+            )
+            conv_id_out = (
+                new_id.strip()
+                if isinstance(new_id, str) and new_id.strip()
+                else None
+            )
+            return {
+                "status": "dispatched",
+                "method": "create_conversation",
+                "sweep_conversation_id": conv_id_out,
+            }
 
     proc = _run_agentapi(
         [
@@ -2359,6 +2418,11 @@ def _cmd_check(args: argparse.Namespace) -> int:
         else config.get("stale_days", DEFAULT_STALE_DAYS)
     )
     model = config.get("model", DEFAULT_MODEL)
+    project_id = (
+        args.project_id
+        if args.project_id is not None
+        else config.get("project_id")
+    )
     effective_config = {**config, "focus": focus, "stale_days": stale_days}
     sweep_conv_id = state.get("sweep_conversation_id")
     if not isinstance(sweep_conv_id, str):
@@ -2372,7 +2436,7 @@ def _cmd_check(args: argparse.Namespace) -> int:
     )
     conversations = collect_conversations(
         focus=focus,
-        project_id=args.project_id,
+        project_id=project_id,
         sweep_conversation_id=sweep_conv_id,
         skip=args.skip_conversations,
     )
@@ -2415,6 +2479,7 @@ def _cmd_check(args: argparse.Namespace) -> int:
     if not args.force and fingerprint == last_dispatched_fp:
         ensure_git_exclude(workspace)
         updated_state = dict(state)
+        updated_state["deferred_busy"] = False
         updated_state["last_checked_at"] = now
         atomic_write_json(state_dir / STATE_FILE, updated_state)
         output["status"] = "skipped_unchanged"
@@ -2455,7 +2520,7 @@ def _cmd_check(args: argparse.Namespace) -> int:
         prompt=prompt,
         model=model,
         sweep_conversation_id=sweep_conv_id,
-        project_id=args.project_id,
+        project_id=project_id,
     )
     ensure_git_exclude(workspace)
     updated_state = dict(state)
@@ -2522,6 +2587,13 @@ def _cmd_record_decision(args: argparse.Namespace) -> int:
     state_dir = _resolve_state_dir(workspace, args.state_dir)
     config = load_config(state_dir)
     state = load_state(state_dir)
+    rerun_fields = (args.pr, args.sha, args.run_name)
+    if any(value is not None for value in rerun_fields) and not all(
+        value is not None for value in rerun_fields
+    ):
+        raise ConfigError(
+            "--pr, --sha, and --run-name must be supplied together or omitted"
+        )
     sha = _validate_sha(args.sha) if args.sha is not None else None
     raw_fp = state.get("last_dispatched_fingerprint")
     if not isinstance(raw_fp, str):
