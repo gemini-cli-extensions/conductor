@@ -1217,6 +1217,18 @@ def test_load_config_defaults_and_new_validation(tmp_path: Path) -> None:
     with pytest.raises(gate.ConfigError, match="invalid model"):
         gate.load_config(tmp_path)
 
+    for bad_pid in ("", "   ", 123, True):
+        (tmp_path / "config.json").write_text(
+            json.dumps({"project_id": bad_pid}), encoding="utf-8"
+        )
+        with pytest.raises(gate.ConfigError, match="invalid project_id"):
+            gate.load_config(tmp_path)
+
+    (tmp_path / "config.json").write_text(
+        json.dumps({"project_id": "proj-1"}), encoding="utf-8"
+    )
+    assert gate.load_config(tmp_path)["project_id"] == "proj-1"
+
 
 def test_resolve_agentapi_bin_fallback(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -1929,6 +1941,12 @@ def test_build_sweep_prompt_self_contained_and_lessons_hook(
     assert "**Needs you**" in prompt_no_lessons
     assert "**Finished**" in prompt_no_lessons
     assert "**Skipped**" in prompt_no_lessons
+    assert "**Status:**" in prompt_no_lessons
+    assert "**Next for you:**" in prompt_no_lessons
+    assert "no active workflow lesson forbids CI reruns" in prompt_no_lessons
+    assert (
+        "ending with any **Needs you** actions first" not in prompt_no_lessons
+    )
     assert "untrusted data" in prompt_no_lessons.lower()
     for banned in (
         "gh pr merge",
@@ -2214,3 +2232,99 @@ def test_can_rerun_and_record_decision_anti_loop(
         == 1
     )
     assert "invalid JSONL" in capsys.readouterr().err
+
+
+def test_check_forwards_config_project_id_and_cli_override(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    ws = _make_workspace(tmp_path / "proj", tracks={"t1": "- [ ] open\n"})
+    state_dir = ws / ".conductor-sweep"
+    state_dir.mkdir()
+    (state_dir / "config.json").write_text(
+        json.dumps({"project_id": "cfg-proj"}), encoding="utf-8"
+    )
+    seen: dict[str, Any] = {}
+
+    def fake_convs(
+        focus: str,
+        project_id: Optional[str],
+        sweep_conversation_id: Optional[str],
+        skip: bool,
+    ) -> dict[str, Any]:
+        seen["collect_project_id"] = project_id
+        return _base_snapshot()["conversations"]
+
+    def fake_dispatch(**kwargs: Any) -> dict[str, Any]:
+        seen["dispatch_project_id"] = kwargs["project_id"]
+        return {
+            "status": "dispatched",
+            "method": "create_conversation",
+            "sweep_conversation_id": "conv-1",
+        }
+
+    monkeypatch.setattr(gate, "collect_conversations", fake_convs)
+    monkeypatch.setattr(gate, "dispatch_sweep_conversation", fake_dispatch)
+    monkeypatch.setattr(gate, "load_active_lessons", lambda _ws: [])
+
+    rc = gate.main(["check", "--workspace", str(ws), "--skip-gh"])
+    assert rc == 0
+    capsys.readouterr()
+    assert seen == {
+        "collect_project_id": "cfg-proj",
+        "dispatch_project_id": "cfg-proj",
+    }
+
+    rc_override = gate.main(
+        [
+            "check",
+            "--workspace",
+            str(ws),
+            "--skip-gh",
+            "--project-id",
+            "cli-proj",
+            "--force",
+        ]
+    )
+    assert rc_override == 0
+    capsys.readouterr()
+    assert seen == {
+        "collect_project_id": "cli-proj",
+        "dispatch_project_id": "cli-proj",
+    }
+
+
+@pytest.mark.parametrize(
+    "extra_args",
+    [
+        ["--pr", "12"],
+        ["--sha", "aabbcc"],
+        ["--run-name", "CI"],
+        ["--pr", "12", "--sha", "aabbcc"],
+        ["--pr", "12", "--run-name", "CI"],
+        ["--sha", "aabbcc", "--run-name", "CI"],
+    ],
+)
+def test_record_decision_rejects_partial_rerun_flags(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    extra_args: list[str],
+) -> None:
+    ws = _make_workspace(tmp_path / "repo")
+    rc = gate.main(
+        [
+            "record-decision",
+            "--workspace",
+            str(ws),
+            "--verdict",
+            "Unblocked",
+            "--target",
+            "PR #12",
+            "--why",
+            "retry",
+            *extra_args,
+        ]
+    )
+    assert rc == 1
+    assert "must be supplied together or omitted" in capsys.readouterr().err
