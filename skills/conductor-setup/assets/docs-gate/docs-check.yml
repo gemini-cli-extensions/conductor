@@ -1,0 +1,92 @@
+name: Documentation & Wiki Gate
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled, edited]
+
+jobs:
+  docs-check:
+    name: docs-check
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Enforce documentation and wiki updates
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          DOCS_REGEX: '{{DOCS_REGEX}}'
+          IGNORE_REGEX: '^(\.github/PULL_REQUEST_TEMPLATE\.md|LICENSE|CHANGELOG\.md|conductor/.*|.*\.lock)$'
+          PR_LABELS_JSON: ${{ toJSON(github.event.pull_request.labels.*.name) }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import re
+          import subprocess
+          import sys
+
+          base_sha = os.environ["BASE_SHA"]
+          head_sha = os.environ["HEAD_SHA"]
+          docs_pattern = re.compile(os.environ["DOCS_REGEX"])
+          ignore_pattern = re.compile(os.environ["IGNORE_REGEX"])
+          labels = json.loads(os.environ.get("PR_LABELS_JSON") or "[]")
+          body = os.environ.get("PR_BODY") or ""
+
+          diff = subprocess.run(
+              ["git", "diff", "--name-only", f"{base_sha}...{head_sha}"],
+              check=True,
+              capture_output=True,
+              text=True,
+          )
+          changed = [line.strip() for line in diff.stdout.splitlines() if line.strip()]
+
+          doc_files = []
+          ignored_files = []
+          code_files = []
+          for path in changed:
+              if docs_pattern.search(path):
+                  doc_files.append(path)
+              elif ignore_pattern.search(path):
+                  ignored_files.append(path)
+              else:
+                  code_files.append(path)
+
+          if not code_files:
+              print("PASS: No code changes requiring documentation updates.")
+              sys.exit(0)
+
+          if doc_files:
+              print(f"PASS: Documentation/wiki updated in this PR ({', '.join(doc_files)}).")
+              sys.exit(0)
+
+          if "no-docs-needed" in labels:
+              cleaned_body = re.sub(r"<!--.*?-->", "", body, flags=re.DOTALL)
+              match = re.search(r"(?mi)^No-docs-needed reason:[ \t]*(.+)$", cleaned_body)
+              if match and match.group(1).strip():
+                  print("PASS: Exempted via maintainer 'no-docs-needed' label with justification.")
+                  sys.exit(0)
+              print(
+                  "FAIL: The 'no-docs-needed' label requires a non-empty "
+                  "'No-docs-needed reason: <explanation>' line in the PR description."
+              )
+              sys.exit(1)
+
+          print("FAIL: Code changes detected without documentation or wiki updates:")
+          for path in code_files:
+              print(f"  - {path}")
+          print(
+              "\nUpdate matching documentation/wiki files "
+              f"({os.environ['DOCS_REGEX']}), or add a non-empty "
+              "'No-docs-needed reason: <explanation>' line to the PR description "
+              "and ask a maintainer to apply the 'no-docs-needed' label."
+          )
+          sys.exit(1)
+          PY

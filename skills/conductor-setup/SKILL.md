@@ -207,7 +207,7 @@ project may enable **at most one** tracker.
     - **Enable Linear-first:** Tracks use a Linear issue as the spec. Requires a Linear workspace.
     - **Enable GitHub-first:** Tracks use a GitHub issue as the spec. Requires a GitHub repository.
     - Other (User-defined input)
-2. **If Skip:** Write nothing tracker-related. Continue to the Handshake.
+2. **If Skip:** Write nothing tracker-related. Continue to **§2.8 (Optional knowledge graph)**.
 3. **If Enable Linear-first:** Collect, **one question at a time**:
     - Workspace slug (the `linear.app/<workspace>/` segment)
     - Team name
@@ -243,7 +243,7 @@ project may enable **at most one** tracker.
 Graphify is strictly **opt-in**. Do **not** add Graphify or `graphify-out/` to `resume.py` or the required setup chain, and do **not** add a link to `conductor/index.md` that would dangle when absent. Never halt `conductor-setup` if Graphify is skipped, unavailable, or fails to install.
 
 1. **Existing-setup & CLI check:** Check whether `graphify-out/graph.json` exists in the project root and check CLI availability via `command -v graphify` (do not fail if missing).
-   - If `graphify-out/graph.json` exists (and, when `graphify` is on `PATH`, check `graphify hook status`), report what is already configured and ask a **Yes/No question** whether to keep it as-is (default) or re-run wiring/update. If kept as-is, skip to §3.
+   - If `graphify-out/graph.json` exists (and, when `graphify` is on `PATH`, check `graphify hook status`), report what is already configured and ask a **Yes/No question** whether to keep it as-is (default) or re-run wiring/update. If kept as-is, skip to §2.9.
 2. **Evaluate project fit (read-only):** Reuse the maturity result from §2 and run a quick read-only count over `git ls-files` (or a directory listing if no tracked files exist yet, respecting `.gitignore` and ignoring `node_modules/`, `dist/`, `build/`, `.git/`, `conductor/`, `graphify-out/`):
    - Maturity: **Greenfield** vs **Brownfield**
    - Tracked source/code file count
@@ -268,14 +268,14 @@ Graphify is strictly **opt-in**. Do **not** add Graphify or `graphify-out/` to `
        - `Skip (Recommended: *<reason>*)`
        - `Install and configure Graphify anyway`
        - `Other (User-defined input)`
-   - If **Skip**, write nothing Graphify-related and continue to §3.
+   - If **Skip**, write nothing Graphify-related and continue to §2.9.
 4. **Install & configure (only on explicit user approval):**
    - **4a. CLI install (only if `command -v graphify` returned nothing):** Explain that the third-party PyPI package `graphifyy` will be installed, and ask a **single-choice question** before running it:
      - `Install via uv tool install graphifyy` (mark `(Recommended: *isolated tool install*)` when `command -v uv` succeeds)
      - `Install via python3 -m pip install graphifyy`
      - `Skip CLI install (print commands and exit this step)`
      - `Other (User-defined input)`
-     If skipped, print both commands and continue to §3. Otherwise run the chosen command and re-check `command -v graphify`; if still missing or the command fails, print the error / `PATH` reminder and continue to §3 without halting.
+     If skipped, print both commands and continue to §2.9. Otherwise run the chosen command and re-check `command -v graphify`; if still missing or the command fails, print the error / `PATH` reminder and continue to §2.9 without halting.
    - **4b. Host wiring (`graphify <host> install`):** Ask a **multiple-choice question** for which host integration(s) to install (marking the active host `(Recommended: *matches current session host*)`), plus `Skip host wiring`:
      - `antigravity` → `graphify antigravity install` (`.agents/rules`, `.agents/workflows`, skill)
      - `claude` → `graphify claude install` (`CLAUDE.md` section + `PreToolUse` hook)
@@ -285,7 +285,36 @@ Graphify is strictly **opt-in**. Do **not** add Graphify or `graphify-out/` to `
      Run `graphify <host> install` for each selected host from the project root and report which files were written. (Rely on Graphify's own host rules; do not modify `conductor-new-track` or `conductor-implement`.)
    - **4c. Git hooks (`graphify hook install`):** If `.git/` exists, explain that `graphify hook install` adds `post-commit`/`post-checkout` AST refresh hooks and a union merge driver for `graph.json` (appending to existing hooks), then run `graphify hook install` and confirm it succeeded (if it fails, report and continue). If `.git/` does not exist, skip with a note.
    - **4d. Optional initial AST-only build (`graphify update .`):** Ask a **Yes/No question**: *"Run an initial AST-only graph build now (`graphify update .`)? This extracts code structure with no LLM cost; run `/graphify` later for full semantic extraction of docs/images."* On **Yes**, run `graphify update .` and report the summary (or report any error and continue without halting). On **No**, skip and note they can run it later.
-   - **Staging note:** Remind the user that `graphify-out/` can be either committed (supported by the hook's merge driver) or added to `.gitignore`. Section 3's commit stages only `conductor/`; any Graphify output or host files outside `conductor/` are left unstaged for the user to inspect, commit, or ignore.
+   - **Staging note:** Remind the user that `graphify-out/` can be either committed (supported by the hook's merge driver) or added to `.gitignore`. Section 3's commit stages only `conductor/` (plus `.github/` files from §2.9 when enabled); any Graphify output or host files outside `conductor/` are left unstaged for the user to inspect, commit, or ignore.
+
+### 2.9 Optional Documentation & Wiki PR Gate
+
+The Documentation & Wiki PR Gate is **opt-in** and is **not** part of the
+mandatory setup resumption chain (`scripts/resume.py` or `conductor/index.md`
+health check).
+
+1. **Offer gate:** Ask the user to choose using a **single-choice question**:
+    - **(Recommended) Enable Documentation & Wiki PR Gate:** *Scaffold a required GitHub Actions `docs-check` workflow, PR template, and optional GitHub Wiki auto-sync so PRs cannot merge without updated docs/wiki (or a maintainer `no-docs-needed` label + reason).*
+    - **Skip:** *Leave CI workflows untouched. You can add the gate later by re-running this step.*
+    - **Other (User-defined input)**
+2. **If Skip:** Write nothing under `.github/`. Continue to **§3 (The Handshake)**.
+3. **If Enable:** Collect configuration (using a native modal or one question at a time, each offering `Other (User-defined input)`):
+    - **Wiki mode:**
+        - **(Recommended) In-repo `wiki/` synced to GitHub Wiki on merge:** *Author wiki pages in `wiki/` and mirror them to `<repo>.wiki.git` on push to the default branch.*
+        - **Unified `docs/` synced to GitHub Wiki on merge:** *Keep docs and wiki together in `docs/` and sync `docs/` to `<repo>.wiki.git`.*
+        - **Docs-only (`README.md` + `docs/`, no GitHub Wiki sync):** *Gate in-repo documentation without a GitHub Wiki sync workflow.*
+        - **External wiki (in-repo docs + manual wiki checklist in PR template):** *Gate in-repo docs in CI and track external wiki updates in the PR template and review gate.*
+        - **Other (User-defined input):** *Specify a custom wiki directory and whether to enable GitHub Wiki sync.*
+    - **Default branch name:** Default `main`.
+    - **Docs/wiki regex pattern (`DOCS_REGEX`):** Default `^(README\.md|docs/|wiki/)` for `wiki/` mode, `^(README\.md|docs/)` for `docs/`, `docs-only`, or `external` modes (or derived from the custom directory for `Other`).
+4. **Write artifacts from `assets/docs-gate/`:**
+    - Copy `assets/docs-gate/docs-check.yml` to `.github/workflows/docs-check.yml`, replacing `{{DOCS_REGEX}}`. If `.github/workflows/docs-check.yml` already exists, ask before overwriting.
+    - Copy `assets/docs-gate/sync-wiki.yml` to `.github/workflows/sync-wiki.yml` **only** when a GitHub Wiki sync mode (`wiki`, unified `docs`, or a synced custom directory) is chosen, replacing `{{DEFAULT_BRANCH}}` and `{{WIKI_DIR}}` (bare directory path without a trailing slash). If `.github/workflows/sync-wiki.yml` already exists, ask before overwriting.
+    - Copy `assets/docs-gate/PULL_REQUEST_TEMPLATE.md` to `.github/PULL_REQUEST_TEMPLATE.md` if absent. If `.github/PULL_REQUEST_TEMPLATE.md` already exists, propose appending the `## Documentation & Wiki` section rather than silently overwriting.
+5. **Print required manual GitHub steps:** Tell the user that enforcing the gate at merge time requires three one-time repository settings in GitHub:
+    - Enable the `docs-check` job as a **Required status check** in **Settings → Rules → Rulesets** (or Branch Protection) on the default branch.
+    - Create the `no-docs-needed` label in the repository (used by maintainers when a PR has a non-empty `No-docs-needed reason:` in its description).
+    - *(When `sync-wiki.yml` was installed)* Enable the GitHub Wiki in repository Settings, initialize it with at least one page, and ensure GitHub Actions has `contents: write` permission.
 
 ## 3. The Handshake (Index Generation)
 
@@ -330,7 +359,7 @@ Create `conductor/index.md`. This is the **Single Source of Truth** for all tool
 
 3.  **Integrity Check:** You MUST verify the existence of all linked files on disk (including both `conductor/tech-stack.md` and `conductor/tech-stack-log.md`). Skip the Linear link (and do not create a dangling one) if the user skipped Linear. Skip the GitHub link if the user skipped GitHub.
 
-4.  **Commit Stage:** Stage the entire `conductor/` directory. Create a commit with the message: `conductor(setup): Initialize project context and standards`.
+4.  **Commit Stage:** Stage the entire `conductor/` directory plus any `.github/` files created or updated in `### 2.9` (when enabled). Create a commit with the message: `conductor(setup): Initialize project context and standards`.
 
 ## 4. Completion
 

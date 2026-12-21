@@ -56,14 +56,17 @@ which tracker file to keep.
      change (project test command, coverage target, no secrets).
 
 4. **Review the diff.** Against the issue's acceptance criteria and the
-   styleguides: correctness, tests for new logic, no unrelated edits, no
-   secrets.
+   styleguides: correctness, tests for new logic, documentation and wiki updates
+   for user-facing changes (or a non-empty `No-docs-needed reason:` for the
+   maintainer-applied `no-docs-needed` label), no unrelated edits, no secrets.
 
 5. **Map findings back to the issue.** Check, against `#N`:
    - **Acceptance-criteria compliance** — did it build what the issue asked?
    - **Test presence** — new logic has tests; the project test command on the
      relevant files is green.
-   - **Quality-Gate conformance** — styleguides, coverage, no secrets.
+   - **Quality-Gate conformance** — styleguides, coverage, no secrets, and
+     **Documentation & Wiki Gate** (missing docs/wiki updates on user-facing
+     changes without a valid `No-docs-needed reason:` are **High** severity).
 
 6. **Review GitHub labels.** Invoke **`github-label-review`** on the same
    diff/range. Confirm before applying via `gh issue edit`.
