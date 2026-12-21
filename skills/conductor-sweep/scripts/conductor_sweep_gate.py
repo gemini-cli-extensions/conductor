@@ -135,6 +135,10 @@ class DispatchError(RuntimeError):
     """Failed to dispatch a sweep turn via LS RPC or ``agentapi`` (exit 1)."""
 
 
+_UNAVAILABLE_HTTP_STATUSES = frozenset((404, 405, 501))
+_UNAVAILABLE_CONNECT_CODES = frozenset(("unimplemented", "not_found"))
+
+
 class _LsRpcError(RuntimeError):
     """Error raised when a Language Server Connect RPC call fails."""
 
@@ -143,6 +147,7 @@ class _LsRpcError(RuntimeError):
         message: str,
         http_status: Optional[int] = None,
         connect_code: Optional[str] = None,
+        is_unavailable: bool = False,
     ) -> None:
         """Initializes an RPC error with optional HTTP/Connect metadata.
 
@@ -150,10 +155,13 @@ class _LsRpcError(RuntimeError):
             message: Human-readable error detail.
             http_status: HTTP status code if an ``HTTPError`` occurred.
             connect_code: Connect error ``code`` string if present in body.
+            is_unavailable: True on connection-level failure before a request
+                could reach the server (not timeouts or mid-response resets).
         """
         super().__init__(message)
         self.http_status = http_status
         self.connect_code = connect_code
+        self.is_unavailable = is_unavailable
 
 
 def _is_not_found_error(exc: _LsRpcError) -> bool:
@@ -166,6 +174,23 @@ def _is_not_found_error(exc: _LsRpcError) -> bool:
         True when the conversation or resource was not found.
     """
     return exc.http_status == 404 or exc.connect_code == "not_found"
+
+
+def _is_create_unavailable_error(exc: _LsRpcError) -> bool:
+    """Reports whether ``CreateConversation`` failed because it is unavailable.
+
+    Args:
+        exc: Caught ``_LsRpcError`` instance.
+
+    Returns:
+        True for connection-level unavailability, HTTP 404/405/501, or
+        Connect ``unimplemented``/``not_found`` errors.
+    """
+    return (
+        exc.is_unavailable
+        or exc.http_status in _UNAVAILABLE_HTTP_STATUSES
+        or exc.connect_code in _UNAVAILABLE_CONNECT_CODES
+    )
 
 
 class _Parser(argparse.ArgumentParser):
@@ -956,15 +981,27 @@ def _ls_rpc_post(
         raise _LsRpcError(
             str(exc), http_status=exc.code, connect_code=code
         ) from exc
+    except urllib.error.URLError as exc:
+        is_unavail = not isinstance(
+            exc.reason,
+            (
+                TimeoutError,
+                ConnectionResetError,
+                BrokenPipeError,
+                http.client.HTTPException,
+            ),
+        )
+        raise _LsRpcError(str(exc), is_unavailable=is_unavail) from exc
     except (
-        urllib.error.URLError,
         http.client.HTTPException,
         TimeoutError,
         OSError,
         json.JSONDecodeError,
         UnicodeDecodeError,
     ) as exc:
-        raise _LsRpcError(str(exc)) from exc
+        raise _LsRpcError(
+            str(exc), is_unavailable=isinstance(exc, ConnectionRefusedError)
+        ) from exc
     if not isinstance(parsed, dict):
         raise _LsRpcError(f"{path} response must be a JSON object")
     return parsed
@@ -2001,18 +2038,26 @@ def dispatch_sweep_conversation(
             resp = _ls_rpc_post(
                 address, token, CREATE_CONVERSATION_PATH, create_body
             )
-        except _LsRpcError:
-            pass
+        except _LsRpcError as exc:
+            if not _is_create_unavailable_error(exc):
+                raise DispatchError(
+                    f"CreateConversation failed: {exc}"
+                ) from exc
         else:
             raw_conv = resp.get("conversation", resp)
-            if isinstance(raw_conv, dict):
-                new_id = raw_conv.get("id")
-                if isinstance(new_id, str) and new_id.strip():
-                    return {
-                        "status": "dispatched",
-                        "method": "create_conversation",
-                        "sweep_conversation_id": new_id.strip(),
-                    }
+            new_id = (
+                raw_conv.get("id") if isinstance(raw_conv, dict) else None
+            )
+            conv_id_out = (
+                new_id.strip()
+                if isinstance(new_id, str) and new_id.strip()
+                else None
+            )
+            return {
+                "status": "dispatched",
+                "method": "create_conversation",
+                "sweep_conversation_id": conv_id_out,
+            }
 
     proc = _run_agentapi(
         [
@@ -2415,6 +2460,7 @@ def _cmd_check(args: argparse.Namespace) -> int:
     if not args.force and fingerprint == last_dispatched_fp:
         ensure_git_exclude(workspace)
         updated_state = dict(state)
+        updated_state["deferred_busy"] = False
         updated_state["last_checked_at"] = now
         atomic_write_json(state_dir / STATE_FILE, updated_state)
         output["status"] = "skipped_unchanged"
