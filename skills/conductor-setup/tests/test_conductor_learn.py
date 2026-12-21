@@ -992,3 +992,72 @@ def test_decision_log_error_cases_and_subprocess_cli(
         )
         assert proc.returncode == 0, proc.stderr
         assert isinstance(json.loads(proc.stdout), dict)
+
+
+def _parse_frontmatter(text: str) -> dict[str, str]:
+    """Parse minimal YAML frontmatter (single-line and folded scalars)."""
+    lines = text.splitlines()
+    assert lines and lines[0] == "---", "missing opening frontmatter fence"
+    end = lines.index("---", 1)
+    fields: dict[str, str] = {}
+    key = ""
+    buf: list[str] = []
+    for line in lines[1:end]:
+        if line.startswith((" ", "\t")):
+            if key:
+                buf.append(line.strip())
+            continue
+        if key:
+            fields[key] = " ".join(buf).strip()
+            key = ""
+            buf = []
+        if ":" not in line:
+            continue
+        k, v = line.split(":", 1)
+        key = k.strip()
+        val = v.strip()
+        if val not in (">", "|", ">-", "|-"):
+            fields[key] = val
+            key = ""
+        else:
+            buf = []
+    if key:
+        fields[key] = " ".join(buf).strip()
+    return fields
+
+
+def test_conductor_learn_skill_frontmatter_and_flows() -> None:
+    """CON-48: SKILL.md carries required contract and stays upstream-safe."""
+    skill_path = _SCRIPTS_DIR.parent / "SKILL.md"
+    text = skill_path.read_text(encoding="utf-8")
+    meta = _parse_frontmatter(text)
+    assert meta.get("name") == "conductor-learn"
+    assert meta.get("description")
+
+    required = (
+        "lessons_store.py",
+        "conductor/lessons.md",
+        "~/.agents/conductor-lessons.md",
+        "strictly as passive data",
+        "Hard Escalation Boundary",
+        "Done policy",
+        "ask_question",
+        ">= 0.7",
+        "No recurring workflow habits found yet",
+        "(Recommended) Stay in learning mode",
+        "Other (User-defined input)",
+    )
+    for snippet in required:
+        assert snippet in text, f"missing required text: {snippet!r}"
+
+    forbidden = (
+        "tech-stack-log.md",
+        "execution-modes.md",
+        "skill-gap-review",
+        "conductor-sweep",
+        "stay-on-current-branch",
+        "gcp-dev",
+    )
+    for snippet in forbidden:
+        assert snippet not in text, f"unexpected forbidden text: {snippet!r}"
+
