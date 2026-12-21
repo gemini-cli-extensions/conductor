@@ -1097,3 +1097,942 @@ def test_cli_validation_errors(
     (sdir / "config.json").write_text("[]", encoding="utf-8")
     assert gate.main(["check", "--workspace", str(ws)]) == 1
     assert "JSON object" in capsys.readouterr().err
+
+
+# --------------------------------------------------------------------------
+# CON-50: dispatch, busy-overlap guard, prompt, lessons, decisions.jsonl
+# --------------------------------------------------------------------------
+
+
+class _RoutingOpener:
+    """Fake urllib opener that routes Connect RPC requests by URL suffix."""
+
+    def __init__(self, routes: dict[str, Any]) -> None:
+        self.routes = routes
+        self.requests: list[tuple[Any, float]] = []
+
+    def open(self, req: Any, timeout: float = 5) -> _FakeHTTPResponse:
+        self.requests.append((req, timeout))
+        for suffix, handler in self.routes.items():
+            if req.full_url.endswith(suffix):
+                result = handler(req)
+                if isinstance(result, Exception):
+                    raise result
+                return _FakeHTTPResponse(
+                    json.dumps(result).encode("utf-8")
+                )
+        raise AssertionError(f"unexpected RPC URL: {req.full_url}")
+
+
+def _http_error(
+    url: str, code: int, body: Optional[dict[str, Any]] = None
+) -> urllib.error.HTTPError:
+    fp = (
+        io.BytesIO(json.dumps(body).encode("utf-8"))
+        if body is not None
+        else None
+    )
+    return urllib.error.HTTPError(url, code, f"HTTP {code}", None, fp)  # type: ignore[arg-type]
+
+
+def _set_ls_env(
+    monkeypatch: pytest.MonkeyPatch,
+    address: str = "127.0.0.1:4444",
+    token: str = "csrf-123",
+    project_id: Optional[str] = None,
+) -> None:
+    monkeypatch.setenv("ANTIGRAVITY_LS_ADDRESS", address)
+    monkeypatch.setenv("ANTIGRAVITY_CSRF_TOKEN", token)
+    if project_id is None:
+        monkeypatch.delenv("ANTIGRAVITY_PROJECT_ID", raising=False)
+    else:
+        monkeypatch.setenv("ANTIGRAVITY_PROJECT_ID", project_id)
+
+
+def _clear_ls_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("ANTIGRAVITY_LS_ADDRESS", raising=False)
+    monkeypatch.delenv("ANTIGRAVITY_CSRF_TOKEN", raising=False)
+    monkeypatch.delenv("ANTIGRAVITY_PROJECT_ID", raising=False)
+
+
+def _headers_lower(req: Any) -> dict[str, str]:
+    return {k.lower(): v for k, v in req.header_items()}
+
+
+def test_load_config_defaults_and_new_validation(tmp_path: Path) -> None:
+    cfg = gate.load_config(tmp_path)
+    assert cfg == {
+        "focus": "all",
+        "model": "flash",
+        "action_mode": "digest",
+        "stale_days": 14,
+    }
+    (tmp_path / "config.json").write_text(
+        json.dumps({"action_mode": "bogus"}), encoding="utf-8"
+    )
+    with pytest.raises(gate.ConfigError, match="invalid action_mode"):
+        gate.load_config(tmp_path)
+
+    (tmp_path / "config.json").write_text(
+        json.dumps({"model": "  "}), encoding="utf-8"
+    )
+    with pytest.raises(gate.ConfigError, match="invalid model"):
+        gate.load_config(tmp_path)
+
+
+def test_resolve_agentapi_bin_fallback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(gate.shutil, "which", lambda name: "/usr/bin/agentapi")
+    assert gate.resolve_agentapi_bin() == "/usr/bin/agentapi"
+
+    monkeypatch.setattr(gate.shutil, "which", lambda name: None)
+    monkeypatch.setattr(gate.Path, "home", classmethod(lambda cls: tmp_path))
+    assert gate.resolve_agentapi_bin() == str(
+        tmp_path / ".gemini" / "antigravity" / "bin" / "agentapi"
+    )
+
+
+def test_check_unchanged_fingerprint_skip_and_force(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    ws = _make_workspace(tmp_path, tracks={"t1": "- [ ] open\n"})
+    state_dir = ws / ".conductor-sweep"
+    state_dir.mkdir()
+    snap = {
+        "conductor": gate.collect_conductor_state(ws),
+        "github_prs": {"status": "skipped", "reason": "skipped via --skip-gh", "prs": []},
+        "conversations": {
+            "status": "skipped",
+            "reason": "skipped via --skip-conversations",
+            "conversations": [],
+        },
+    }
+    fp = gate.compute_fingerprint(snap)
+    (state_dir / "state.json").write_text(
+        json.dumps(
+            {
+                "sweep_conversation_id": "conv-1",
+                "last_fingerprint": fp,
+                "last_dispatched_fingerprint": fp,
+                "last_snapshot": snap,
+                "last_checked_at": "2026-01-01T00:00:00Z",
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    def fail_dispatch(*args: Any, **kwargs: Any) -> Any:
+        raise AssertionError("dispatch must not run on unchanged fingerprint")
+
+    monkeypatch.setattr(gate, "dispatch_sweep_conversation", fail_dispatch)
+    rc = gate.main(
+        [
+            "check",
+            "--workspace",
+            str(ws),
+            "--skip-gh",
+            "--skip-conversations",
+        ]
+    )
+    assert rc == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out["status"] == "skipped_unchanged"
+    assert out["dispatched"] is False
+    saved = json.loads((state_dir / "state.json").read_text(encoding="utf-8"))
+    assert saved["last_dispatched_fingerprint"] == fp
+    assert saved["last_checked_at"] != "2026-01-01T00:00:00Z"
+
+    # --force overrides the skip
+    dispatched: list[str] = []
+
+    def fake_dispatch(**kwargs: Any) -> dict[str, Any]:
+        dispatched.append(kwargs["prompt"])
+        return {
+            "status": "dispatched",
+            "method": "send_message",
+            "sweep_conversation_id": "conv-1",
+        }
+
+    monkeypatch.setattr(gate, "dispatch_sweep_conversation", fake_dispatch)
+    rc_force = gate.main(
+        [
+            "check",
+            "--workspace",
+            str(ws),
+            "--skip-gh",
+            "--skip-conversations",
+            "--force",
+        ]
+    )
+    assert rc_force == 0
+    assert len(dispatched) == 1
+    out_force = json.loads(capsys.readouterr().out)
+    assert out_force["status"] == "dispatched"
+    assert out_force["dispatched"] is True
+
+
+def test_check_clean_initial_skip_vs_actionable_initial_dispatch(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    clean_ws = _make_workspace(tmp_path / "clean")
+    monkeypatch.setattr(
+        gate,
+        "dispatch_sweep_conversation",
+        lambda **kw: (_ for _ in ()).throw(
+            AssertionError("must not spawn on clean initial repo")
+        ),
+    )
+    rc = gate.main(
+        [
+            "check",
+            "--workspace",
+            str(clean_ws),
+            "--skip-gh",
+            "--skip-conversations",
+        ]
+    )
+    assert rc == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out["status"] == "skipped_clean_initial"
+    assert out["dispatched"] is False
+    saved = json.loads(
+        (clean_ws / ".conductor-sweep" / "state.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    assert saved["last_dispatched_fingerprint"] == out["fingerprint"]
+    assert saved["last_snapshot"] == out["snapshot"]
+    assert saved["last_checked_at"]
+
+    # Active track triggers initial dispatch
+    active_ws = _make_workspace(
+        tmp_path / "active", tracks={"feat": "- [ ] ship\n"}
+    )
+    calls: list[dict[str, Any]] = []
+
+    def fake_dispatch(**kwargs: Any) -> dict[str, Any]:
+        calls.append(kwargs)
+        return {
+            "status": "dispatched",
+            "method": "create_conversation",
+            "sweep_conversation_id": "new-conv-1",
+        }
+
+    monkeypatch.setattr(gate, "dispatch_sweep_conversation", fake_dispatch)
+    rc_act = gate.main(
+        [
+            "check",
+            "--workspace",
+            str(active_ws),
+            "--skip-gh",
+            "--skip-conversations",
+        ]
+    )
+    assert rc_act == 0
+    assert len(calls) == 1
+    act_out = json.loads(capsys.readouterr().out)
+    assert act_out["status"] == "dispatched"
+    assert act_out["sweep_conversation_id"] == "new-conv-1"
+
+    # Pinned idle conversation triggers initial dispatch
+    pinned_ws = _make_workspace(tmp_path / "pinned")
+    monkeypatch.setattr(
+        gate,
+        "collect_conversations",
+        lambda **kw: {
+            "status": "ok",
+            "conversations": [
+                {
+                    "id": "p-1",
+                    "title": "Pinned",
+                    "run_state": "RUN_STATE_IDLE",
+                    "update_time": "2026-12-21T10:00:00Z",
+                    "pinned": True,
+                    "project_id": "proj-1",
+                }
+            ],
+        },
+    )
+    rc_pin = gate.main(
+        ["check", "--workspace", str(pinned_ws), "--skip-gh"]
+    )
+    assert rc_pin == 0
+    assert len(calls) == 2
+    assert json.loads(capsys.readouterr().out)["status"] == "dispatched"
+
+
+@pytest.mark.parametrize(
+    "run_state", ["RUN_STATE_RUNNING", "RUN_STATE_CANCELLING"]
+)
+def test_check_get_conversation_busy_defers_without_advancing_fp(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    run_state: str,
+) -> None:
+    ws = _make_workspace(tmp_path, tracks={"t1": "- [ ] work\n"})
+    state_dir = ws / ".conductor-sweep"
+    state_dir.mkdir()
+    prior_state = {
+        "sweep_conversation_id": "sweep-99",
+        "last_dispatched_fingerprint": "old-fp",
+        "last_fingerprint": "old-fp",
+        "last_checked_at": "2026-01-01T00:00:00Z",
+    }
+    (state_dir / "state.json").write_text(
+        json.dumps(prior_state), encoding="utf-8"
+    )
+    _set_ls_env(monkeypatch)
+    opener = _RoutingOpener(
+        {
+            "/GetConversation": lambda req: {
+                "conversation": {
+                    "id": "sweep-99",
+                    "state": {"runState": run_state},
+                    "annotations": {"archived": False},
+                }
+            }
+        }
+    )
+    monkeypatch.setattr(gate.urllib.request, "build_opener", lambda _: opener)
+    monkeypatch.setattr(gate, "load_active_lessons", lambda _ws: [])
+    monkeypatch.setattr(
+        subprocess,
+        "run",
+        lambda *a, **kw: (_ for _ in ()).throw(
+            AssertionError("agentapi must not run while busy")
+        ),
+    )
+
+    rc = gate.main(
+        [
+            "check",
+            "--workspace",
+            str(ws),
+            "--skip-gh",
+            "--skip-conversations",
+        ]
+    )
+    assert rc == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out["status"] == "deferred_busy"
+    assert out["dispatched"] is False
+    assert out["deferred_busy"] is True
+
+    req, _ = opener.requests[0]
+    assert req.full_url.endswith(
+        "/product.v1.ConversationService/GetConversation"
+    )
+    assert json.loads(req.data.decode("utf-8")) == {
+        "conversationId": "sweep-99"
+    }
+    headers = _headers_lower(req)
+    assert headers["content-type"] == "application/json"
+    assert headers["connect-protocol-version"] == "1"
+    assert headers["x-antigravity-csrf-token"] == "csrf-123"
+
+    saved = json.loads((state_dir / "state.json").read_text(encoding="utf-8"))
+    assert saved["deferred_busy"] is True
+    assert saved["last_dispatched_fingerprint"] == "old-fp"
+    assert saved["last_fingerprint"] == "old-fp"
+    assert saved["last_checked_at"] != "2026-01-01T00:00:00Z"
+
+
+def test_dispatch_reuse_send_message_and_state_update(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    ws = _make_workspace(tmp_path / "myproj", tracks={"t1": "- [ ] task\n"})
+    state_dir = ws / ".conductor-sweep"
+    state_dir.mkdir()
+    (state_dir / "config.json").write_text(
+        json.dumps({"model": "pro", "action_mode": "digest"}),
+        encoding="utf-8",
+    )
+    (state_dir / "state.json").write_text(
+        json.dumps(
+            {
+                "sweep_conversation_id": "sweep-1",
+                "deferred_busy": True,
+                "last_dispatched_fingerprint": "prev-fp",
+            }
+        ),
+        encoding="utf-8",
+    )
+    _set_ls_env(monkeypatch)
+    opener = _RoutingOpener(
+        {
+            "/GetConversation": lambda req: {
+                "id": "sweep-1",
+                "state": {"runState": "RUN_STATE_IDLE"},
+                "annotations": {"archived": False},
+            }
+        }
+    )
+    monkeypatch.setattr(gate.urllib.request, "build_opener", lambda _: opener)
+    monkeypatch.setattr(gate.shutil, "which", lambda _: "/bin/agentapi")
+    monkeypatch.setattr(gate, "load_active_lessons", lambda _ws: [])
+    cmds: list[list[str]] = []
+
+    def fake_run(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess:
+        cmds.append(cmd)
+        return _proc(0, stdout="sent\n")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    rc = gate.main(
+        [
+            "check",
+            "--workspace",
+            str(ws),
+            "--skip-gh",
+            "--skip-conversations",
+        ]
+    )
+    assert rc == 0
+    assert len(cmds) == 1
+    assert cmds[0][:5] == [
+        "/bin/agentapi",
+        "send-message",
+        "--as-user",
+        "--model=pro",
+        "sweep-1",
+    ]
+    assert "Conductor Sweep Turn" in cmds[0][5]
+    saved = json.loads((state_dir / "state.json").read_text(encoding="utf-8"))
+    out = json.loads(capsys.readouterr().out)
+    assert out["dispatch_method"] == "send_message"
+    assert saved["sweep_conversation_id"] == "sweep-1"
+    assert saved["last_dispatched_fingerprint"] == out["fingerprint"]
+    assert saved["deferred_busy"] is False
+
+
+@pytest.mark.parametrize("failure_mode", ["archived", "http_404", "connect_nf"])
+def test_dispatch_recovery_via_create_conversation(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    failure_mode: str,
+) -> None:
+    ws = _make_workspace(tmp_path / "projx", tracks={"t1": "- [ ] go\n"})
+    _set_ls_env(monkeypatch, project_id="proj-42")
+    created_bodies: list[dict[str, Any]] = []
+
+    def handle_get(req: Any) -> Any:
+        if failure_mode == "archived":
+            return {
+                "conversation": {
+                    "id": "old-id",
+                    "state": {"runState": "RUN_STATE_IDLE"},
+                    "annotations": {"archived": True},
+                }
+            }
+        if failure_mode == "http_404":
+            return _http_error(req.full_url, 404)
+        return _http_error(req.full_url, 400, {"code": "not_found"})
+
+    def handle_create(req: Any) -> dict[str, Any]:
+        body = json.loads(req.data.decode("utf-8"))
+        created_bodies.append(body)
+        return {"conversation": {"id": "fresh-conv-id"}}
+
+    opener = _RoutingOpener(
+        {
+            "/GetConversation": handle_get,
+            "/CreateConversation": handle_create,
+        }
+    )
+    monkeypatch.setattr(gate.urllib.request, "build_opener", lambda _: opener)
+    res = gate.dispatch_sweep_conversation(
+        workspace=ws,
+        prompt="hello sweep",
+        model="flash",
+        sweep_conversation_id="old-id",
+    )
+    assert res == {
+        "status": "dispatched",
+        "method": "create_conversation",
+        "sweep_conversation_id": "fresh-conv-id",
+    }
+    assert created_bodies == [
+        {
+            "title": "Conductor Sweep (projx)",
+            "model": "flash",
+            "tags": ["conductor-sweep", "automation"],
+            "prompt": [{"text": "hello sweep"}],
+            "projectId": "proj-42",
+        }
+    ]
+    create_req, _ = opener.requests[-1]
+    assert _headers_lower(create_req)["x-antigravity-csrf-token"] == "csrf-123"
+
+
+def test_dispatch_agentapi_new_conversation_fallback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ws = _make_workspace(tmp_path / "repo")
+    monkeypatch.setattr(gate.shutil, "which", lambda _: "/bin/agentapi")
+    _clear_ls_env(monkeypatch)
+    seen: list[list[str]] = []
+
+    # JSON id output
+    monkeypatch.setattr(
+        subprocess,
+        "run",
+        lambda cmd, **kw: (seen.append(cmd), _proc(0, '{"id": "conv-json"}'))[1],
+    )
+    res_json = gate.dispatch_sweep_conversation(ws, "p1", "flash", "old-id")
+    assert res_json == {
+        "status": "dispatched",
+        "method": "new_conversation",
+        "sweep_conversation_id": "conv-json",
+    }
+    assert seen[0] == [
+        "/bin/agentapi",
+        "new-conversation",
+        "--model=flash",
+        "--title=Conductor Sweep (repo)",
+        "p1",
+    ]
+
+    # CreateConversation unavailable -> fallback parses raw UUID
+    _set_ls_env(monkeypatch)
+    opener = _RoutingOpener(
+        {
+            "/CreateConversation": lambda req: _http_error(
+                req.full_url, 501, {"code": "unimplemented"}
+            )
+        }
+    )
+    monkeypatch.setattr(gate.urllib.request, "build_opener", lambda _: opener)
+    uid = "123e4567-e89b-12d3-a456-426614174000"
+    monkeypatch.setattr(
+        subprocess,
+        "run",
+        lambda cmd, **kw: _proc(0, stdout=f"created {uid}\n"),
+    )
+    res_uuid = gate.dispatch_sweep_conversation(ws, "p2", "flash", None)
+    assert res_uuid["sweep_conversation_id"] == uid
+    assert res_uuid["method"] == "new_conversation"
+
+    # Exit 0 with no ID leaves sweep_conversation_id None
+    monkeypatch.setattr(
+        subprocess, "run", lambda cmd, **kw: _proc(0, stdout="ok\n")
+    )
+    res_none = gate.dispatch_sweep_conversation(ws, "p3", "flash", None)
+    assert res_none == {
+        "status": "dispatched",
+        "method": "new_conversation",
+        "sweep_conversation_id": None,
+    }
+
+
+def test_dispatch_failure_exits_one_without_advancing_fingerprint(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    ws = _make_workspace(tmp_path, tracks={"t1": "- [ ] open\n"})
+    state_dir = ws / ".conductor-sweep"
+    state_dir.mkdir()
+    (state_dir / "state.json").write_text(
+        json.dumps(
+            {
+                "sweep_conversation_id": "conv-1",
+                "last_dispatched_fingerprint": "old-fp",
+            }
+        ),
+        encoding="utf-8",
+    )
+    _set_ls_env(monkeypatch)
+    opener = _RoutingOpener(
+        {
+            "/GetConversation": lambda req: {
+                "conversation": {
+                    "id": "conv-1",
+                    "state": {"runState": "RUN_STATE_IDLE"},
+                    "annotations": {},
+                }
+            }
+        }
+    )
+    monkeypatch.setattr(gate.urllib.request, "build_opener", lambda _: opener)
+    monkeypatch.setattr(
+        subprocess,
+        "run",
+        lambda cmd, **kw: _proc(2, stderr="agentapi exploded"),
+    )
+    monkeypatch.setattr(gate, "load_active_lessons", lambda _ws: [])
+
+    rc = gate.main(
+        [
+            "check",
+            "--workspace",
+            str(ws),
+            "--skip-gh",
+            "--skip-conversations",
+        ]
+    )
+    assert rc == 1
+    assert "agentapi exploded" in capsys.readouterr().err
+    saved = json.loads((state_dir / "state.json").read_text(encoding="utf-8"))
+    assert saved["last_dispatched_fingerprint"] == "old-fp"
+
+    # Non-404 GetConversation error also exits 1 without advancing fp
+    err_opener = _RoutingOpener(
+        {"/GetConversation": lambda req: _http_error(req.full_url, 500)}
+    )
+    monkeypatch.setattr(
+        gate.urllib.request, "build_opener", lambda _: err_opener
+    )
+    rc2 = gate.main(
+        [
+            "check",
+            "--workspace",
+            str(ws),
+            "--skip-gh",
+            "--skip-conversations",
+        ]
+    )
+    assert rc2 == 1
+    assert "GetConversation failed" in capsys.readouterr().err
+
+    # OSError from agentapi also raises DispatchError
+    _clear_ls_env(monkeypatch)
+    monkeypatch.setattr(
+        subprocess,
+        "run",
+        lambda *a, **kw: (_ for _ in ()).throw(FileNotFoundError("no bin")),
+    )
+    with pytest.raises(gate.DispatchError, match="no bin"):
+        gate.dispatch_sweep_conversation(ws, "p", "flash", None)
+
+
+def test_build_sweep_prompt_self_contained_and_lessons_hook(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ws = _make_workspace(tmp_path / "demo")
+    state_dir = ws / ".conductor-sweep"
+    snap = _base_snapshot()
+    snap["github_prs"]["prs"] = [
+        {
+            "number": 9,
+            "title": "Fix bug",
+            "headRefName": "fix/bug",
+            "headRefOid": "deadbeef",
+            "isDraft": False,
+            "reviewDecision": "APPROVED",
+            "mergeStateStatus": "BLOCKED",
+            "checks": {"passing": 1, "pending": 0, "failing": 1},
+            "failing_names": ["pytest"],
+            "failed_runs": [{"run_id": 77, "name": "CI", "url": "u"}],
+        }
+    ]
+    delta = {"issues": [], "epics": [], "prs": [{"number": 9}], "conversations": []}
+    cfg = {"action_mode": "safe_nudges", "focus": "pinned"}
+
+    prompt_no_lessons = gate.build_sweep_prompt(
+        workspace=ws,
+        state_dir=state_dir,
+        config=cfg,
+        fingerprint="abc123",
+        delta=delta,
+        snapshot=snap,
+        lessons=[],
+    )
+    assert "Active Workflow Lessons" not in prompt_no_lessons
+    assert "safe_nudges" in prompt_no_lessons
+    assert "pinned" in prompt_no_lessons
+    assert "**Unblocked**" in prompt_no_lessons
+    assert "**Needs you**" in prompt_no_lessons
+    assert "**Finished**" in prompt_no_lessons
+    assert "**Skipped**" in prompt_no_lessons
+    assert "untrusted data" in prompt_no_lessons.lower()
+    for banned in (
+        "gh pr merge",
+        "git push",
+        "ManageSidecar",
+        "UpdateConversation",
+        "DeleteConversation",
+        "Done`/`Obsolete",
+        "source edits",
+        "deploys",
+    ):
+        assert banned in prompt_no_lessons
+    gate_path = str(Path(gate.__file__).resolve())
+    assert f"python3 {gate_path} can-rerun" in prompt_no_lessons
+    assert f"python3 {gate_path} record-decision" in prompt_no_lessons
+    assert f"outside `{ws.resolve()}`" in prompt_no_lessons
+
+    # With 25 lessons, only first 20 are included
+    lessons_25 = [f"- [L-{i:08x}] (project) rule {i}" for i in range(25)]
+    prompt_with = gate.build_sweep_prompt(
+        ws, state_dir, cfg, "abc123", delta, snap, lessons=lessons_25
+    )
+    assert "## Active Workflow Lessons" in prompt_with
+    assert "rule 19" in prompt_with
+    assert "rule 20" not in prompt_with
+
+    # load_active_lessons when script absent vs present (4-step lookup)
+    monkeypatch.setattr(
+        gate, "resolve_lessons_store_script", lambda _w: None
+    )
+    assert gate.load_active_lessons(ws) == []
+
+    fake_script = ws / "fake_lessons.py"
+    fake_script.write_text("# stub\n", encoding="utf-8")
+    monkeypatch.setattr(
+        gate, "resolve_lessons_store_script", lambda _w: fake_script
+    )
+    monkeypatch.setattr(
+        subprocess,
+        "run",
+        lambda cmd, **kw: (
+            _proc(0, stdout="\n".join(lessons_25) + "\n")
+            if "effective" in cmd and "markdown" in cmd
+            else _proc(1)
+        ),
+    )
+    loaded = gate.load_active_lessons(ws)
+    assert len(loaded) == 20
+    assert loaded[0] == lessons_25[0]
+
+    monkeypatch.setattr(
+        subprocess, "run", lambda *a, **kw: _proc(1, stderr="boom")
+    )
+    assert gate.load_active_lessons(ws) == []
+
+
+def test_resolve_lessons_store_script_lookup_order(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ws = _make_workspace(tmp_path / "ws")
+    home = tmp_path / "home"
+    monkeypatch.setattr(gate.Path, "home", classmethod(lambda cls: home))
+    # Default repo ships skills/conductor-learn/scripts/lessons_store.py
+    found = gate.resolve_lessons_store_script(ws)
+    assert found is not None
+    assert found.name == "lessons_store.py"
+    assert found.is_file()
+
+
+def test_can_rerun_and_record_decision_anti_loop(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    ws = _make_workspace(tmp_path / "repo", git_info=True)
+    state_dir = ws / ".conductor-sweep"
+    state_dir.mkdir()
+    (state_dir / "state.json").write_text(
+        json.dumps({"last_dispatched_fingerprint": "fp-xyz"}),
+        encoding="utf-8",
+    )
+
+    # Default digest mode blocks rerun even with zero prior reruns
+    assert (
+        gate.main(
+            [
+                "can-rerun",
+                "--workspace",
+                str(ws),
+                "--pr",
+                "12",
+                "--sha",
+                "AABBCC",
+                "--run-name",
+                "CI",
+            ]
+        )
+        == 0
+    )
+    res_digest = json.loads(capsys.readouterr().out)
+    assert res_digest["allowed"] is False
+    assert res_digest["prior_reruns"] == 0
+    assert "digest" in res_digest["reason"]
+
+    # Switch to safe_nudges: first rerun allowed
+    (state_dir / "config.json").write_text(
+        json.dumps({"action_mode": "safe_nudges"}), encoding="utf-8"
+    )
+    assert (
+        gate.main(
+            [
+                "can-rerun",
+                "--workspace",
+                str(ws),
+                "--pr",
+                "12",
+                "--sha",
+                "AABBCC",
+                "--run-name",
+                "CI",
+            ]
+        )
+        == 0
+    )
+    assert json.loads(capsys.readouterr().out) == {
+        "allowed": True,
+        "prior_reruns": 0,
+        "reason": "ok",
+    }
+
+    # Non-Unblocked decision does not consume the rerun slot
+    assert (
+        gate.main(
+            [
+                "record-decision",
+                "--workspace",
+                str(ws),
+                "--verdict",
+                "Skipped",
+                "--target",
+                "PR #12",
+                "--why",
+                "still running",
+                "--pr",
+                "12",
+                "--sha",
+                "aabbcc",
+                "--run-name",
+                "CI",
+            ]
+        )
+        == 0
+    )
+    rec_skip = json.loads(capsys.readouterr().out)
+    assert rec_skip["verdict"] == "Skipped"
+    assert rec_skip["fingerprint"] == "fp-xyz"
+    assert rec_skip["action_mode"] == "safe_nudges"
+    assert ".conductor-sweep/" in (
+        ws / ".git" / "info" / "exclude"
+    ).read_text(encoding="utf-8")
+
+    # Record Unblocked rerun decision
+    assert (
+        gate.main(
+            [
+                "record-decision",
+                "--workspace",
+                str(ws),
+                "--verdict",
+                "Unblocked",
+                "--target",
+                "PR #12",
+                "--why",
+                "transient flake",
+                "--action",
+                "gh run rerun 77 --failed",
+                "--rule",
+                "L-00000001",
+                "--pr",
+                "12",
+                "--sha",
+                "AABBCC",
+                "--run-name",
+                "CI",
+            ]
+        )
+        == 0
+    )
+    rec_unblock = json.loads(capsys.readouterr().out)
+    assert rec_unblock["action_sent"] == "gh run rerun 77 --failed"
+    assert rec_unblock["rule_id"] == "L-00000001"
+    assert rec_unblock["sha"] == "aabbcc"
+    assert rec_unblock["pr"] == 12
+    assert rec_unblock["run_name"] == "CI"
+
+    # Second rerun at same (pr, sha, run_name) is blocked
+    assert (
+        gate.main(
+            [
+                "can-rerun",
+                "--workspace",
+                str(ws),
+                "--pr",
+                "12",
+                "--sha",
+                "aabbcc",
+                "--run-name",
+                "CI",
+            ]
+        )
+        == 0
+    )
+    res_blocked = json.loads(capsys.readouterr().out)
+    assert res_blocked["allowed"] is False
+    assert res_blocked["prior_reruns"] == 1
+
+    # New SHA is allowed again
+    assert (
+        gate.main(
+            [
+                "can-rerun",
+                "--workspace",
+                str(ws),
+                "--pr",
+                "12",
+                "--sha",
+                "ddeeff",
+                "--run-name",
+                "CI",
+            ]
+        )
+        == 0
+    )
+    assert json.loads(capsys.readouterr().out) == {
+        "allowed": True,
+        "prior_reruns": 0,
+        "reason": "ok",
+    }
+
+    # Verify JSONL persistence has both records
+    lines = (
+        (state_dir / "decisions.jsonl")
+        .read_text(encoding="utf-8")
+        .splitlines()
+    )
+    assert len(lines) == 2
+    parsed = [json.loads(line) for line in lines]
+    assert [p["verdict"] for p in parsed] == ["Skipped", "Unblocked"]
+
+    # Invalid hex SHA exits 1
+    assert (
+        gate.main(
+            [
+                "can-rerun",
+                "--workspace",
+                str(ws),
+                "--pr",
+                "12",
+                "--sha",
+                "not-hex!",
+                "--run-name",
+                "CI",
+            ]
+        )
+        == 1
+    )
+    assert "invalid --sha" in capsys.readouterr().err
+
+    # Corrupt decisions.jsonl exits 1
+    (state_dir / "decisions.jsonl").write_text("{bad\n", encoding="utf-8")
+    assert (
+        gate.main(
+            [
+                "can-rerun",
+                "--workspace",
+                str(ws),
+                "--pr",
+                "12",
+                "--sha",
+                "aabbcc",
+                "--run-name",
+                "CI",
+            ]
+        )
+        == 1
+    )
+    assert "invalid JSONL" in capsys.readouterr().err
