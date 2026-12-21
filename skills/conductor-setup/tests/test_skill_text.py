@@ -170,6 +170,11 @@ def test_execution_modes_reference_exists_and_is_on_demand_only():
         "git diff --name-only <gate_sha> HEAD -- . ':!conductor'",
         "Epic status: done",
         "3.4 epic-governor with Autonomous Goal (/goal): on",
+        "Autonomy Policy",
+        "lessons_store.py",
+        "decision_log.py",
+        "check-loop",
+        "## Decision Log",
     ):
         assert term in ref_text, term
 
