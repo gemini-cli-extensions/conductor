@@ -116,3 +116,30 @@ is additive: do not change the output of the steps above.
 2.  **Report drift:** If any of these keys is non-empty, add a "Drift" section listing each item under its key: `reconcile_candidates`, `merged_but_active`, `done_with_open_plan`, `finished_track_not_archived`, `stale_in_progress`, `in_progress_without_track`, `epics_without_track`, `track_without_issue`. Show the item's `command` where present. Do **not** run any command or change any issue; applying a `reconcile_candidates` command needs the user's confirmation.
 3.  **Coverage notes:** If `prs_available` is `false`, say merged-PR drift was not checked (`gh` unavailable). If `truncated` is `true`, say only the first 250 open issues were checked.
 4.  **No drift or no script:** If every drift key is empty, add nothing. If the script is absent or exits non-zero, say so in one line and continue.
+
+### 2.5 Lessons & Supervisor Decisions (optional)
+
+Additive section that runs in all modes when either lessons files or any
+`conductor/tracks/<dir_name>/decisions.md` file exists. Never fail health checks
+when absent.
+
+1.  **Resolve Helpers:** Locate `lessons_store.py` and `decision_log.py` using
+    the first existing path in this 4-step plugin-relative lookup:
+    1.  `<this_skill_dir>/../conductor-learn/scripts/<script>.py`
+    2.  `<workspace>/.agents/plugins/conductor/skills/conductor-learn/scripts/<script>.py`
+    3.  `~/.gemini/config/plugins/conductor/skills/conductor-learn/scripts/<script>.py`
+    4.  `<workspace>/skills/conductor-learn/scripts/<script>.py`
+2.  **Autonomy & Lessons Summary:** When `conductor/lessons.md` or
+    `~/.agents/conductor-lessons.md` exists and `lessons_store.py` is available,
+    run `python3 <lessons_store.py> effective --workspace . --format json` and
+    emit a 1-line **Autonomy & Lessons** summary reporting:
+    -   `mode` (`autonomy_mode`, when `project_configured` is `true`),
+    -   `reviewed_turns/graduation_goal` (when `project_configured` is `true`),
+    -   active lesson count (`len(lessons)`).
+3.  **Unresolved Supervisor Decisions:** For each active track directory that
+    contains `conductor/tracks/<dir_name>/decisions.md`, run
+    `python3 <decision_log.py> summary --file conductor/tracks/<dir_name>/decisions.md`
+    (when `decision_log.py` is available) and surface any `unresolved_needs_you`
+    entries (`target` + `why`).
+4.  **Nothing Present:** Add nothing when neither lessons files nor
+    `decisions.md` files exist.

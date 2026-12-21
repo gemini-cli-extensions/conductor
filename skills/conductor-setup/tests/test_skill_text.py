@@ -170,6 +170,11 @@ def test_execution_modes_reference_exists_and_is_on_demand_only():
         "git diff --name-only <gate_sha> HEAD -- . ':!conductor'",
         "Epic status: done",
         "3.4 epic-governor with Autonomous Goal (/goal): on",
+        "Autonomy Policy",
+        "lessons_store.py",
+        "decision_log.py",
+        "check-loop",
+        "## Decision Log",
     ):
         assert term in ref_text, term
 
@@ -740,3 +745,119 @@ def test_readme_documents_optional_graphify() -> None:
         "Always verify against live files",
     ):
         assert expected in section, expected
+
+
+def test_lifecycle_skills_wire_lessons_autonomy_and_decision_log() -> None:
+    """CON-49: lifecycle skills wire lessons, autonomy, and decision log."""
+    new_track = _read("conductor-new-track", "SKILL.md")
+    for expected in (
+        "lessons_store.py",
+        "decision_log.py",
+        "Autonomy Policy",
+        "project_configured",
+    ):
+        assert expected in new_track, f"new-track missing {expected}"
+    assert "tech-stack-log.md" not in new_track
+    default_load_part = new_track.split("### 2.1a", 1)[0]
+    assert "execution-modes.md" not in default_load_part
+
+    implement = _read("conductor-implement", "SKILL.md")
+    for expected in (
+        "lessons_store.py",
+        "decision_log.py",
+        "Autonomy Policy",
+        "project_configured",
+        "Hard Escalation Boundary",
+        "check-loop",
+        "decisions.md",
+        "conductor/lessons.md",
+    ):
+        assert expected in implement, f"implement missing {expected}"
+    assert "--mode <learning|autonomous>" in implement
+    assert "--mode autonomous" not in implement
+    assert "the `learning` bullet" in " ".join(implement.split())
+    assert "execution-modes.md" not in implement
+    assert "tech-stack-log.md" not in implement
+    sec_36 = implement.split("### 3.6 Reconcile Track Plan", 1)[1].split(
+        "---", 1
+    )[0]
+    assert "decisions.md" in sec_36
+    assert "conductor/lessons.md" in sec_36
+    close_out_pos = implement.index("Enter Close-Out & Reconcile Mode")
+    mode_pos = implement.index("Check `## Execution Mode`")
+    in_progress_pos = implement.index("Update Status to 'In Progress'")
+    assert close_out_pos < mode_pos < in_progress_pos
+
+    status = _read("conductor-status", "SKILL.md")
+    for expected in (
+        "### 2.5 Lessons & Supervisor Decisions (optional)",
+        "lessons_store.py",
+        "decision_log.py",
+        "project_configured",
+        "decisions.md",
+    ):
+        assert expected in status, f"status missing {expected}"
+    assert "execution-modes.md" not in status
+    assert "tech-stack-log.md" not in status
+
+    rule_path = SKILLS.parent / "rules" / "conductor_antigravity.md"
+    rule_text = rule_path.read_text(encoding="utf-8")
+    for expected in (
+        "learning",
+        "Approve",
+        "Correct & save lesson",
+        "Skip",
+        "10",
+        "20",
+        "30",
+    ):
+        assert expected in rule_text, f"antigravity rule missing {expected}"
+
+
+def test_readme_documents_workflow_lessons_and_graduated_autonomy() -> None:
+    """CON-52: README documents lessons/autonomy without fork-only leaks."""
+    readme = (SKILLS.parent / "README.md").read_text(encoding="utf-8")
+    turn_heading = "## 🚦 Turn status and external waits"
+    lessons_heading = "## 🧠 Workflow lessons & graduated autonomy"
+    fixes_heading = "## 💡 Best Practices for Task Corrections"
+    assert turn_heading in readme
+    assert lessons_heading in readme
+    assert fixes_heading in readme
+    assert (
+        readme.index(turn_heading)
+        < readme.index(lessons_heading)
+        < readme.index(fixes_heading)
+    )
+
+    section = readme.split(lessons_heading, 1)[1].split("\n## ", 1)[0]
+    for expected in (
+        "conductor-learn",
+        "conductor/lessons.md",
+        "~/.agents/conductor-lessons.md",
+        "Autonomy Policy",
+        "Hard Escalation Boundary",
+        "Same-Stop Anti-Loop Rule",
+        "decisions.md",
+    ):
+        assert expected in section, f"lessons section missing {expected}"
+
+    cmd_section = readme.split("## 📋 Commands Reference", 1)[1].split(
+        "## ", 1
+    )[0]
+    learn_rows = [
+        line
+        for line in cmd_section.splitlines()
+        if "/conductor:conductor-learn" in line
+    ]
+    assert len(learn_rows) == 1
+    learn_row = learn_rows[0]
+
+    fork_only = (
+        "skill-gap-review",
+        "conductor-sweep",
+        "stay-on-current-branch",
+        "gcp-dev",
+    )
+    for term in fork_only:
+        assert term not in section, f"fork-only leak in section: {term}"
+        assert term not in learn_row, f"fork-only leak in row: {term}"

@@ -342,6 +342,29 @@ Use this section **instead of §2.2** when `conductor/github.md` exists (and
         **never** waives `Done policy`, unapproved production deploys,
         destructive operations outside the repo or against real databases, or
         `epic-governor` Section 5 product decisions (`Decide` / `Stop now`).
+    *   **Optional `Autonomy Policy` (Zero Extra Prompt by Default):**
+        Resolve `lessons_store.py` (and `decision_log.py` for downstream
+        execution) using the first existing path in this 4-step plugin-relative
+        lookup:
+        1.  `<this_skill_dir>/../conductor-learn/scripts/<script>.py`
+        2.  `<workspace>/.agents/plugins/conductor/skills/conductor-learn/scripts/<script>.py`
+        3.  `~/.gemini/config/plugins/conductor/skills/conductor-learn/scripts/<script>.py`
+        4.  `<workspace>/skills/conductor-learn/scripts/<script>.py`
+
+        When `lessons_store.py` is available, run
+        `python3 <lessons_store.py> effective --workspace . --format json`
+        (silent no-op if missing; never prompt for `lessons.md` here).
+        Determine whether to emit `Autonomy Policy` (`learning` | `autonomous`)
+        without adding an extra prompt:
+        -   If `conductor/lessons.md` exists (`project_configured == true`),
+            inherit its `autonomy_mode` (even when `/goal` is `on`, if it
+            explicitly specifies `learning`).
+        -   Else if `Autonomous Goal (/goal): on` is selected, default
+            `Autonomy Policy` to `autonomous`.
+        -   Else if the user explicitly requested `learning` or `autonomous`,
+            record that value.
+        -   Otherwise omit `Autonomy Policy` from `plan.md` for backwards
+            compatibility.
     *   **Confirm Execution Mode:** Present the coupling classification, 5-axis
         scores, recommended canonical mode, and active `Autonomous Goal (/goal)`
         setting (`off` by default) to the user using a **single-choice
@@ -354,12 +377,18 @@ Use this section **instead of §2.2** when `conductor/github.md` exists (and
     *   Emit a structured `## Execution Mode` block near the top of `plan.md`
         (right below the track title / `# Plan:` / tracker issue header),
         placing `- **Autonomous Goal (/goal):** \`off\` | \`on\`` directly
-        below `- **Selected Mode:**`:
+        below `- **Selected Mode:**`. Emit the optional
+        `- **Autonomy Policy:** \`learning\` | \`autonomous\`` line immediately
+        **below** `- **Autonomous Goal (/goal):**` **only** when
+        `conductor/lessons.md` exists (`project_configured == true`),
+        `Autonomous Goal (/goal): on` is selected, or the user explicitly
+        requests `learning`/`autonomous` (omit it otherwise):
         ```markdown
         ## Execution Mode
 
         - **Selected Mode:** `sequential` | `swarm` | `epic-governor`
         - **Autonomous Goal (/goal):** `off` | `on`
+        - **Autonomy Policy:** `learning` | `autonomous`  *(optional; omit unless configured, `/goal: on`, or user-specified)*
         - **Coupling Class:** `Disjoint` | `Interface-Coupled` | `Tightly Coupled`
         - **Scores:** Ambiguity `_` | Parallelism `_` | Horizon `_` | Rigor `_` | Oversight `_`
         - **Rationale:** <1–2 sentences explaining why this mode fits>
@@ -420,8 +449,12 @@ or §2.5 artifact creation):
 3.  **Insert `## Execution Mode` into `plan.md`:** Insert the `## Execution Mode`
     metadata block right below the `# Plan:` / tracker header (matching §2.3
     Step 4, with `- **Autonomous Goal (/goal):** \`off\` | \`on\`` directly
-    below `- **Selected Mode:**`), preserving all existing phases and `- [ ]` /
-    `[~]` / `[x]` task checkboxes.
+    below `- **Selected Mode:**`, and optional
+    `- **Autonomy Policy:** \`learning\` | \`autonomous\`` immediately below
+    `- **Autonomous Goal (/goal):**` only when `project_configured == true`,
+    `Autonomous Goal (/goal): on`, or explicitly requested by the user — omit
+    it otherwise), preserving all existing phases and `- [ ]` / `[~]` / `[x]`
+    task checkboxes.
 4.  **Verify Mode Prerequisites:**
     -   If **`swarm`** is selected and `plan.md` lacks a **Worker Roster** /
         `Shared Contract & Worker Roster`, prompt the user to supply or confirm

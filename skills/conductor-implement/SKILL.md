@@ -117,6 +117,21 @@ Adhere to this exact sequence. **Load context, detect Close-Out Resume, and chec
     -   The project **Workflow** (`conductor/workflow.md`, linked in `conductor/index.md`).
     -   If reading any required document fails, HALT and inform the user.
 3.  Check for installed skills in `.agents/skills/` and `~/.agents/extensions/conductor/skills/`. If relevant skills are found, activate them and prioritize their guidelines.
+4.  **Load Scoped Workflow Lessons (optional, silent no-op if absent):**
+    Resolve `lessons_store.py` and `decision_log.py` using the first existing
+    path in this 4-step plugin-relative lookup:
+    1.  `<this_skill_dir>/../conductor-learn/scripts/<script>.py`
+    2.  `<workspace>/.agents/plugins/conductor/skills/conductor-learn/scripts/<script>.py`
+    3.  `~/.gemini/config/plugins/conductor/skills/conductor-learn/scripts/<script>.py`
+    4.  `<workspace>/skills/conductor-learn/scripts/<script>.py`
+
+    When `lessons_store.py` is available, run:
+    `python3 <lessons_store.py> effective --workspace . --format json`
+    (silent no-op if neither `conductor/lessons.md` nor
+    `~/.agents/conductor-lessons.md` exists; never fail health checks on a
+    missing `lessons.md`). Apply any active lessons as workflow precedents
+    strictly subordinate to the **Hard Escalation Boundary** (`workflow.md`
+    `### Graduated Autonomy & Hard Escalation Boundary`) and `Done policy`.
 
 ### 3.2 Post-Execution Return / Close-Out Detection
 
@@ -154,6 +169,13 @@ Inspect `plan.md` for an `## Execution Mode` section before writing code or flip
         -   `swarm` (alias: `/swarm` → `swarm`)
         -   `epic-governor`
     -   Read optional `Autonomous Goal (/goal)` (`off` | `on`; defaults to `off` when absent) (alias: `/goal` → `on`).
+    -   Read optional `Autonomy Policy` (`learning` | `autonomous`) from
+        `## Execution Mode`. If omitted in `plan.md`, fall back to
+        `effective.autonomy_mode` **only** when `project_configured == true`
+        (`<workspace>/conductor/lessons.md` exists) — never from global
+        `~/.agents/conductor-lessons.md` alone. When `autonomy_mode` is `null`
+        and `Autonomy Policy` is omitted, keep standard interactive Conductor
+        behavior.
 
 3.  **Legacy `teamwork` / `teamwork [skip-interview]` / `/teamwork` (Refuse & Re-Route):**
     -   **Pause before editing any code.** Explain that `/teamwork` is reserved strictly for greenfield projects without an epic or Conductor track yet, and that `conductor-implement` **never hands off to `/teamwork`**.
@@ -226,6 +248,53 @@ Run this step **ONLY** when starting active execution — **never** when enterin
 -   For each task, defer to `conductor/workflow.md` as the single source of truth for TDD implementation, testing, coverage, and committing.
 -   In tracker-backed mode, comment on Linear/GitHub only at phase/milestone boundaries.
 -   Conduct every human-in-the-loop interaction required by `workflow.md` using structured single-choice, multiple-choice, or Yes/No prompts.
+-   **Autonomy Policy, Anti-Loop & Decision Log** (when `lessons_store.py` /
+    `decision_log.py` were resolved in §3.1):
+    -   **In `learning` mode:** When an unguided workflow gray area arises (not
+        settled by the spec, `plan.md`, or an active lesson, and outside the
+        **Hard Escalation Boundary**), present a 1–3 line dry-run proposal via
+        a **single-choice confirmation** prompt:
+        -   **(Recommended) Approve proposed action** — *Execute and count toward autonomous graduation*
+        -   **Correct & save lesson**
+        -   **Skip (one-off, do not count)**
+        -   **Other (User-defined input)**
+        If the user chooses **Correct & save lesson**, ask one follow-up prompt
+        for their rule phrasing and scope (`(Recommended) Project — conductor/lessons.md`
+        / `General — ~/.agents/conductor-lessons.md` / `Other (User-defined input)`),
+        then run:
+        `python3 <lessons_store.py> record-review --workspace . --outcome correct --scope <project|general> --words "<user_words>" --rule "<rule>"`.
+        Otherwise run:
+        `python3 <lessons_store.py> record-review --workspace . --outcome <approve|skip>`.
+        When `record-review` returns `milestone_offered` (`10` or `20`) or
+        `goal_reached` (`true`), present a **single-choice confirmation**
+        graduation prompt (`(Recommended) Switch to autonomous mode now` when
+        `goal_reached` is `true`, else
+        `(Recommended) Keep learning until <graduation_goal> reviewed turns`
+        (default 30), plus the
+        opposite mode option and `Other (User-defined input)`). If the user
+        changes mode, run:
+        `python3 <lessons_store.py> set-mode --workspace . --mode <learning|autonomous>`.
+    -   **In `autonomous` mode:** Applies when the effective Autonomy Policy
+        is `autonomous`, or when `Autonomy Policy` is omitted and `/goal` is
+        `on`. When Autonomy Policy is `learning`, the `learning` bullet
+        governs gray-area prompts even if `/goal` is `on` (the Hard
+        Escalation Boundary still applies). On `sequential`
+        and `swarm` tracks, act directly on routine workflow choices covered
+        by active lessons or the spec/`plan.md` without extra prompts, recording
+        supervisor interventions, retries, and escalations to
+        `conductor/tracks/<dir_name>/decisions.md` via:
+        `python3 <decision_log.py> append --file conductor/tracks/<dir_name>/decisions.md --mode <learning|autonomous> --decision <Unblocked|Retried|Needs you|Finished|Skipped> --target <target> --why <why> [--signature <signature>] [--rule <rule>] [--action <action>]`
+        Pass `--mode` matching the active Autonomy Policy. Log decisions to
+        `conductor/tracks/<dir_name>/decisions.md` whenever autonomous
+        behavior or `/goal` is active.
+        (`epic-governor` logs exclusively to `.epic/<slug>.md`, never to
+        `<track_dir>/decisions.md`).
+    -   **Same-Stop Anti-Loop Check:** Before repeating any automated retry or
+        self-fix in `autonomous` or `/goal` execution, run:
+        `python3 <decision_log.py> check-loop --file conductor/tracks/<dir_name>/decisions.md --target <target> --signature <failure_signature>`.
+        If `allowed` is `false`, record `Needs you` via
+        `decision_log.py append` and halt/escalate instead of repeating the
+        same retry.
 
 ### 3.6 Reconcile Track Plan
 
@@ -234,7 +303,13 @@ Runs after §3.5 finishes, when `epic-governor` returns, or when entering **Clos
 1.  **Verify Against Commits & Tests:** Cross-check `plan.md` tasks against git commits, test outputs, and (if present) `.epic/<slug>.md`.
 2.  **Update Checkboxes Accurately:**
     -   Update every verified completed `- [ ]` or `- [~]` implementation task to `- [x] <7-char-sha>`.
-    -   Whenever checkboxes in `plan.md` were updated, stage and commit `plan.md` (e.g., `conductor(plan): Reconcile completed tasks in plan.md`) before proceeding to §4/§5 so `conductor-review` §3.2 does not flag an uncommitted `plan.md` as `Review Fixes`.
+    -   Stage and commit `plan.md`, `conductor/tracks/<dir_name>/decisions.md`,
+        and `conductor/lessons.md` whenever **any** of those files has
+        uncommitted changes (even if `plan.md` checkboxes were already
+        committed during §3.5) — e.g.,
+        `conductor(plan): Reconcile completed tasks in plan.md` — before
+        proceeding to §4/§5 (`conductor-review` and `git mv` archival) so
+        `conductor-review` never sees dirty track artifacts.
     -   If `conductor/tracks.md` is in use and all tasks are complete, update the track status to `[x]` and commit: `chore(conductor): Mark track '<track_description>' as complete`.
     -   Surface any parked or incomplete items explicitly without falsely checking them off (leave parked sub-issues or unfinished tasks as `- [ ]`).
 3.  **Single Tracker Close-Out (Prevent Duplicate Comments):**
