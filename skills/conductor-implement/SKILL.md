@@ -333,6 +333,7 @@ Adhere to this sequence to update project-level documentation based on the compl
         -   **Product Definition** (`product.md`)
         -   **Tech Stack** (`tech-stack.md`)
         -   **Product Guidelines** (`product-guidelines.md`)
+        -   **User-Facing Documentation & Wiki:** `README.md`, `docs/` (if present), and `wiki/` (if present, or the wiki directory configured in `.github/workflows/sync-wiki.yml`).
 
 5.  **Analyze and Update:**
     a. **Analyze Specification:** Carefully analyze the **Specification** to identify any new features, changes in functionality, or updates to the technology stack.
@@ -349,9 +350,13 @@ Adhere to this sequence to update project-level documentation based on the compl
         ii. **Condition for Update:** You may ONLY propose an update to this file if the track's **Specification** explicitly describes a change that directly impacts branding, voice, tone, or other core product guidelines.
         iii. **Propose and Confirm Changes:** If the conditions are met: Present the proposed changes (ideally in a diff format) to the user and ask for approval using a **Yes/No question**, including a clear warning about the sensitivity of the file.
         iv. **Action:** Only after receiving explicit user confirmation, perform the file edits.
+    e. **Update User-Facing Documentation & Wiki (`README.md`, `docs/`, `wiki/`):**
+        i. **Condition for Update:** Determine if the completed track alters user-facing behavior, APIs, CLI flags, skills, rules, workflows, or architecture documented in `README.md`, `docs/`, or `wiki/` (when present).
+        ii. **Propose and Confirm Changes:** If an update is needed: Present the proposed updates to the affected documentation/wiki files and ask for approval using a **Yes/No question**.
+        iii. **Action:** Only after receiving explicit user confirmation, perform the file edits. If no user-facing documentation or wiki change is warranted (e.g., pure internal refactor), record a concise `No-docs-needed reason: <explanation>` line for the PR description so a maintainer can apply the `no-docs-needed` label.
 
-6.  **Final Report:** Announce the completion of the synchronization process and provide a summary of the actions taken.
-    -   If any files were changed (**Product Definition**, **Tech Stack**, or **Product Guidelines**), stage them and commit them with a message like: `docs(conductor): Synchronize docs for track '<track_description>'`.
+6.  **Final Report:** Announce the completion of the synchronization process and provide a summary of the actions taken (including any `No-docs-needed reason:` line if user-facing docs/wiki were intentionally unchanged).
+    -   If any files were changed (**Product Definition**, **Tech Stack**, **Product Guidelines**, or user-facing docs/wiki files), stage them and commit them with a message like: `docs(conductor): Synchronize docs for track '<track_description>'`.
 
 ---
 

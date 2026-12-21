@@ -754,6 +754,38 @@ to routine autonomy without weakening safety boundaries.
 
 --------------------------------------------------------------------------------
 
+## 📚 Documentation & Wiki PR Gate
+
+Conductor enforces documentation and wiki freshness across both agent workflows
+and GitHub pull requests so code changes do not merge with stale docs.
+
+- **Always-on agent rule:** `rules/conductor_docs_wiki_gate.md` (`trigger: always_on`
+  in Antigravity, `alwaysApply: true` in Cursor) requires agents to check and
+  update project docs (`README.md`, `docs/`, `conductor/product.md`) and
+  configured wiki sources before opening or merging a PR.
+- **Methodology & review gates:** `conductor-implement` §4 checks user-facing
+  docs and `wiki/` during track synchronization; `conductor-review`,
+  `linear-review`, `github-review`, and `conductor/workflow.md` Quality Gates
+  treat missing docs/wiki updates on user-facing changes as a **High** severity
+  finding.
+- **Opt-in CI & Wiki scaffolding (`conductor-setup` §2.9):** During setup,
+  Conductor offers to install three zero-third-party-action templates from
+  `skills/conductor-setup/assets/docs-gate/`:
+  - `.github/workflows/docs-check.yml` — required PR status check (`docs-check`)
+    that fails when code changes have no matching docs/wiki update.
+  - `.github/workflows/sync-wiki.yml` — optional workflow that mirrors an
+    in-repo `wiki/` (or unified `docs/`) directory to `<repo>.wiki.git` on push
+    to the default branch so GitHub Wiki pages are reviewed and gated in PRs.
+  - `.github/PULL_REQUEST_TEMPLATE.md` — PR checklist with documentation, wiki,
+    and `No-docs-needed reason:` fields.
+- **Maintainer-only escape hatch:** Pure refactors or CI-only PRs can bypass
+  `docs-check` only when a maintainer applies the `no-docs-needed` PR label
+  **and** the PR description includes a non-empty `No-docs-needed reason:` line.
+  Enable `docs-check` as a **Required status check** in GitHub Branch Protection
+  or Repository Rulesets to enforce the gate at merge time.
+
+--------------------------------------------------------------------------------
+
 ## 💡 Best Practices for Task Corrections
 
 When a task or phase in your Conductor project wasn't completed correctly, you

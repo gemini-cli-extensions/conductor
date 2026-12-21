@@ -26,6 +26,10 @@ Linear-first tracks locally while contributing plugin skills back to
 ## Core capabilities
 
 - Setup, new-track, implement, status, revert, review
+- Unified `conductor-implement` lifecycle controller for epics, issues, and
+  tracks: on-demand track creation, execution-mode routing (`sequential`,
+  `epic-governor`, `/swarm`, plus orthogonal `/goal`), and `conductor-review`
+  verified gate-SHA close-out
 - Optional Linear-first or GitHub-first: issue as spec, pointer tracks,
   handoff/review/label skills
 - Style guides and workflow templates copied into consuming projects

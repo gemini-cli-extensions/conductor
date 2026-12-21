@@ -111,7 +111,7 @@ Before starting the review process, you MUST locate and read the project's found
         (works both on `epic/<slug>` and after squash/rebase PR merges on `main`).
     -   **Fast-Path Verification (when non-`conductor/` diff vs `<gate_sha>` is empty):**
         -   Skip re-running per-sub-issue code diff analysis and skip re-running the full test suite when `Final test suite:` in `.epic/<slug>.md` records a passing result (re-run the test suite if `Final test suite:` is missing, `pending`, or failing).
-        -   Still verify: (a) `plan.md` checkboxes match merged/parked issues, (b) `### Quality Gates` including changelog entry check where applicable, and (c) **run `§2.3` step 5 parent-epic tracker close-out** (`linear-review` / `github-review` parent finish comment, `linear-label-review` / `github-label-review`, parent status per `Done policy`).
+        -   Still verify: (a) `plan.md` checkboxes match merged/parked issues, (b) `### Quality Gates` including changelog entry and Documentation & Wiki Gate checks where applicable, and (c) **run `§2.3` step 5 parent-epic tracker close-out** (`linear-review` / `github-review` parent finish comment, `linear-label-review` / `github-label-review`, parent status per `Done policy`).
         -   Emit `§2.4` noting `Fast-path: verified epic-governor gate at <short_gate_sha>` in Summary.
         -   If fast-path finds any gap (missing changelog, unchecked non-parked box, label/gate issue), route through `§3.1` and `§3.2`; if zero findings, proceed to `§3.3 Track Cleanup`.
     -   **Delta-Only Review (when `git merge-base --is-ancestor <gate_sha> HEAD` is true and non-`conductor/` diff is non-empty):**
@@ -159,6 +159,9 @@ Before starting the review process, you MUST locate and read the project's found
         complete). Close the GitHub issue only when authorized by `Done policy`
         (`on-merge` with a qualifying merged PR, or explicit user instruction in
         the current session).
+6.  **Documentation & Wiki Gate:**
+    -   Check whether functional or user-facing changes include corresponding updates to project documentation (`README.md`, `docs/`) and configured wiki sources (`wiki/` or the directory configured in `.github/workflows/sync-wiki.yml`), **or** a non-empty `No-docs-needed reason:` justification for the maintainer-applied `no-docs-needed` label.
+    -   Missing documentation or wiki updates on user-facing changes are a **High** severity finding.
 
 ### 2.4 Output Findings
 **Format your output strictly as follows:**

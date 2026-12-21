@@ -1,0 +1,45 @@
+name: Sync Wiki
+
+on:
+  push:
+    branches:
+      - '{{DEFAULT_BRANCH}}'
+    paths:
+      - '{{WIKI_DIR}}/**'
+  workflow_dispatch:
+
+jobs:
+  sync-wiki:
+    name: sync-wiki
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Clone and sync GitHub Wiki
+        env:
+          WIKI_DIR: '{{WIKI_DIR}}'
+          WIKI_URL: https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.wiki.git
+        run: |
+          set -euo pipefail
+          if ! git clone "$WIKI_URL" wiki_checkout; then
+            echo "ERROR: Could not clone ${GITHUB_REPOSITORY}.wiki.git."
+            echo "Ensure GitHub Wiki is enabled in repository Settings and initialized with at least one page, and that Actions has contents: write permission."
+            exit 1
+          fi
+
+          rsync -a --delete --exclude='.git' "${WIKI_DIR}/" wiki_checkout/
+
+          cd wiki_checkout
+          if [ -z "$(git status --porcelain)" ]; then
+            echo "Wiki is already up to date."
+            exit 0
+          fi
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "Sync wiki from ${WIKI_DIR} (${GITHUB_SHA::7})"
+          git push

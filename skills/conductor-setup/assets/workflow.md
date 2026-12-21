@@ -274,6 +274,7 @@ Before marking any task complete, verify:
 -   [ ] Documentation updated if needed
 -   [ ] No security vulnerabilities introduced
 -   [ ] User-visible changes have an entry in the project's changelog in the same pull request (where the project keeps one)
+-   [ ] Documentation and wiki (where configured) updated in the same pull request, or justified with `No-docs-needed reason:` for the maintainer-applied `no-docs-needed` label
 
 ### Finishing a Track
 
@@ -283,7 +284,8 @@ close out the track cleanly:
 1.  **All Tasks Complete:** Confirm every task box in `plan.md` is ticked
     (`[x]`).
 2.  **Quality Gates Passed:** Run all project quality gates and confirm they
-    pass (including a changelog entry check where the project keeps one).
+    pass (including a changelog entry check where the project keeps one, and
+    the documentation and wiki check).
 3.  **Issue / Registry Status Updated:** Update the linked issue status
     according to `Done policy` (`explicit` vs `on-merge` in tracker-backed
     projects with `conductor/linear.md` or `conductor/github.md`), or mark the
@@ -602,6 +604,25 @@ A task is complete when:
 8.  Changes committed with proper message
 9.  Git note with task summary attached to the commit
 10. User-visible changes have a changelog entry in the same pull request (where the project keeps one)
+11. Documentation and wiki (where configured) updated in the same pull request (or justified with `No-docs-needed reason:` for the `no-docs-needed` label)
+
+## Documentation & Wiki PR Gate
+
+Pull requests that change code or behavior must update matching project
+documentation (`README.md`, `docs/`, etc.) and wiki content in the same PR.
+
+-   **In-repo wiki source of truth:** When the repository uses a GitHub Wiki,
+    author wiki pages in-repo (for example `wiki/` or unified `docs/`) so PRs
+    diff, review, and gate them alongside code. On merge to the default branch,
+    `.github/workflows/sync-wiki.yml` mirrors the configured directory to
+    `<repo>.wiki.git`.
+-   **Maintainer-only escape hatch:** Pure refactors or CI-only PRs may bypass
+    the gate only when a maintainer applies the `no-docs-needed` PR label
+    **and** the PR description contains a non-empty `No-docs-needed reason:`
+    line.
+-   **Required CI check:** Enable the `docs-check` job from
+    `.github/workflows/docs-check.yml` as a **Required status check** in GitHub
+    Branch Protection or Repository Rulesets so PRs cannot merge without passing.
 
 ## Emergency Procedures
 
