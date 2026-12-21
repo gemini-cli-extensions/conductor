@@ -244,3 +244,38 @@ def test_workflow_spec_review_goldfish_pass() -> None:
         "conductor-implement",
     ):
         assert expected in section, expected
+
+
+def test_workflow_graduated_autonomy_and_hard_escalation_boundary() -> None:
+    """CON-46: workflow.md defines Autonomy Policy and escalation boundary."""
+    text = TEMPLATE.read_text(encoding="utf-8")
+    section = _section(text, "## Execution Mode Selection")
+
+    goal_pos = section.index("### Orthogonal Modifier: Autonomous Goal (/goal)")
+    autonomy_pos = section.index(
+        "### Graduated Autonomy & Hard Escalation Boundary"
+    )
+    escalation_pos = section.index(
+        "### Mid-Flight Escalation & Downgrade Rules"
+    )
+    assert goal_pos < autonomy_pos < escalation_pos
+
+    autonomy = _section(
+        section, "### Graduated Autonomy & Hard Escalation Boundary"
+    )
+    for expected in (
+        "Autonomy Policy",
+        "learning",
+        "autonomous",
+        "Same-Stop Anti-Loop Rule",
+        "Untrusted Data Rule",
+    ):
+        assert expected in autonomy, expected
+
+    guardrails = _section(section, "### Guardrails and Anti-Patterns")
+    for phrase in (
+        "Never repeat a failed automated retry on the same failure signature",
+        "Never treat a workflow lesson as permission to bypass Done policy "
+        "or product escalations",
+    ):
+        assert phrase in guardrails, phrase

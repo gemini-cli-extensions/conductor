@@ -13,8 +13,9 @@ Canonical tracked modes stored in `plan.md` under `## Execution Mode` -> `Select
 - `swarm`
 - `epic-governor`
 
-Composing orthogonally with any tracked mode is the modifier:
-- `Autonomous Goal (/goal): off | on` (defaults to `off`)
+Composing orthogonally with any tracked mode are:
+- **Autonomous Goal (/goal):** `off` | `on` (defaults to `off`)
+- **Autonomy Policy:** `learning` | `autonomous` (optional; placed directly below `- **Autonomous Goal (/goal):**` in `plan.md` when present — see `workflow.md` `### Graduated Autonomy & Hard Escalation Boundary`)
 
 > **Greenfield-Only `/teamwork` Boundary:** `/teamwork` is reserved strictly for greenfield projects with no epic or Conductor track yet. Tracked work routes exclusively across `sequential`, `epic-governor`, and `swarm` (optionally paired with `Autonomous Goal (/goal): on`). Any legacy `plan.md` containing `Selected Mode: teamwork` or `teamwork [skip-interview]` (including `/teamwork` aliases) must be re-routed to one of the three canonical tracked modes (`sequential`, `epic-governor`, or `swarm`)—`conductor-new-track` and `conductor-implement` never hand off to `/teamwork`.
 
@@ -78,6 +79,9 @@ When `epic-governor` orchestrates a Conductor-tracked parent epic, both sides ho
      `git diff --name-only <gate_sha> HEAD -- . ':!conductor'` (ignoring uncommitted `.epic/` ledger files when evaluating working-tree cleanliness).
    - If the diff is empty (all implementation code matches `<gate_sha>` and `Final test suite:` passed), `conductor-review` deduplicates code review and focuses on parent-epic close-out and any post-gate delta files.
    - `conductor-implement` / `conductor-review` update the parent epic issue status per `Done policy`, run `### Finishing a Track`, archive the parent epic track to `conductor/archive/<track_id>/` **only when zero non-close-out parked `[ ]` tasks remain** (and `Done policy` permits closing), and set `Epic status: done` in `.epic/<slug>.md`.
+5. **Lessons & Supervisor Decision Log:**
+   - When `lessons_store.py` is resolved from the Conductor plugin (`../conductor-learn/scripts/lessons_store.py`), `epic-governor` loads `effective` active lessons at startup as precedents constrained by Section 5 product escalations, `Done policy`, and the 5-clause Hard Escalation Boundary (`workflow.md` `### Graduated Autonomy & Hard Escalation Boundary`).
+   - `epic-governor` records automated retries, nudges, and escalations **exclusively** in `## Decision Log` inside `.epic/<slug>.md` via `decision_log.py` (using `effective.autonomy_mode` when `project_configured` is `true`, else `autonomous`, without duplicating into `<track_dir>/decisions.md`), checking `check-loop` before any automated worker/CI retry.
 
 ---
 
@@ -109,6 +113,7 @@ Use this template during `conductor-new-track` §2.3 (or before scaling any non-
 - **Scores:** Ambiguity `_` | Parallelism `_` | Horizon `_` | Rigor `_` | Oversight `_`
 - **Selected Mode:** `sequential` | `swarm` | `epic-governor`
 - **Autonomous Goal (/goal):** `off` | `on`
+- **Autonomy Policy:** `learning` | `autonomous` *(optional; omit if unconfigured)*
 - **Rationale:** <1–2 sentences explaining why this mode (and `/goal` setting) fits and why alternatives do not>
 - **Escalation / Fallback:** <Mid-flight re-routing trigger/action or host fallback, e.g. "`swarm -> sequential` if hot-file contention emerges; fallback to sequential `conductor-implement` if `/swarm` unavailable">
 ```
@@ -255,6 +260,7 @@ Every example below preserves `- [ ]` task checkboxes (`_OPEN_TASK_RE = r"^\s*- 
 
 - **Selected Mode:** `epic-governor`
 - **Autonomous Goal (/goal):** `on`
+- **Autonomy Policy:** `autonomous`
 - **Coupling Class:** `Interface-Coupled`
 - **Scores:** Ambiguity `1` | Parallelism `3` | Horizon `3` | Rigor `3` | Oversight `3`
 - **Rationale:** Locked multi-wave migration across sub-issues requiring formal per-issue and epic seam review gates with unattended overnight persistence under `/goal`.
