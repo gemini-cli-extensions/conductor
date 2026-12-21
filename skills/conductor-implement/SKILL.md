@@ -266,19 +266,27 @@ Run this step **ONLY** when starting active execution — **never** when enterin
         Otherwise run:
         `python3 <lessons_store.py> record-review --workspace . --outcome <approve|skip>`.
         When `record-review` returns `milestone_offered` (`10` or `20`) or
-        `goal_reached` (`True`), present a **single-choice confirmation**
+        `goal_reached` (`true`), present a **single-choice confirmation**
         graduation prompt (`(Recommended) Switch to autonomous mode now` when
-        `goal_reached` is `True`, else
-        `(Recommended) Keep learning until 30 reviewed turns`, plus the
+        `goal_reached` is `true`, else
+        `(Recommended) Keep learning until <graduation_goal> reviewed turns`
+        (default 30), plus the
         opposite mode option and `Other (User-defined input)`). If the user
         changes mode, run:
         `python3 <lessons_store.py> set-mode --workspace . --mode <learning|autonomous>`.
-    -   **In `autonomous` mode (or when `/goal` is active):** On `sequential`
+    -   **In `autonomous` mode:** Applies when the effective Autonomy Policy
+        is `autonomous`, or when `Autonomy Policy` is omitted and `/goal` is
+        `on`. When Autonomy Policy is `learning`, the `learning` bullet
+        governs gray-area prompts even if `/goal` is `on` (the Hard
+        Escalation Boundary still applies). On `sequential`
         and `swarm` tracks, act directly on routine workflow choices covered
         by active lessons or the spec/`plan.md` without extra prompts, recording
         supervisor interventions, retries, and escalations to
         `conductor/tracks/<dir_name>/decisions.md` via:
-        `python3 <decision_log.py> append --file conductor/tracks/<dir_name>/decisions.md --mode autonomous --decision <Unblocked|Retried|Needs you|Finished|Skipped> --target <target> --why <why> [--signature <signature>] [--rule <rule>] [--action <action>]`
+        `python3 <decision_log.py> append --file conductor/tracks/<dir_name>/decisions.md --mode <learning|autonomous> --decision <Unblocked|Retried|Needs you|Finished|Skipped> --target <target> --why <why> [--signature <signature>] [--rule <rule>] [--action <action>]`
+        Pass `--mode` matching the active Autonomy Policy. Log decisions to
+        `conductor/tracks/<dir_name>/decisions.md` whenever autonomous
+        behavior or `/goal` is active.
         (`epic-governor` logs exclusively to `.epic/<slug>.md`, never to
         `<track_dir>/decisions.md`).
     -   **Same-Stop Anti-Loop Check:** Before repeating any automated retry or

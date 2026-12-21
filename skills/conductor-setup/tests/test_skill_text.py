@@ -773,6 +773,9 @@ def test_lifecycle_skills_wire_lessons_autonomy_and_decision_log() -> None:
         "conductor/lessons.md",
     ):
         assert expected in implement, f"implement missing {expected}"
+    assert "--mode <learning|autonomous>" in implement
+    assert "--mode autonomous" not in implement
+    assert "the `learning` bullet" in " ".join(implement.split())
     assert "execution-modes.md" not in implement
     assert "tech-stack-log.md" not in implement
     sec_36 = implement.split("### 3.6 Reconcile Track Plan", 1)[1].split(
