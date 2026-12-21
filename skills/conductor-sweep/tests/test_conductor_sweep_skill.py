@@ -5,6 +5,9 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+import pytest
+
+REPO_ROOT = Path(__file__).resolve().parents[3]
 SKILL_MD = Path(__file__).resolve().parents[1] / "SKILL.md"
 _NEGATION_RE = re.compile(
     r"\b(never|forbid|must never|prohibit|not)\b",
@@ -95,3 +98,39 @@ def test_conductor_sweep_skill_frontmatter_and_safety_clauses() -> None:
             _NEGATION_RE.search(line) is not None or idx in prohibition_lines
             for idx, line in matches
         ), f"prohibited token {token!r} must appear in an explicit prohibition"
+
+
+def _extract_leak_guard_regex(doc_path: Path) -> str:
+    """Extracts the grep -E leak-check regex from a fork doc."""
+    text = doc_path.read_text(encoding="utf-8")
+    match = re.search(r"grep -E '([^']+)'", text)
+    assert match is not None, (
+        f"{doc_path.name} must contain a grep -E '...' leak-check regex"
+    )
+    return match.group(1)
+
+
+def test_fork_docs_guard_conductor_sweep_leak() -> None:
+    """Verifies fork docs guard skills/conductor-sweep against upstream PRs."""
+    fork_md = REPO_ROOT / "conductor" / "FORK.md"
+    split_plan = REPO_ROOT / "conductor" / "upstream-split-plan.md"
+    if not fork_md.is_file() or not split_plan.is_file():
+        pytest.skip("fork-only conductor docs not present")
+
+    guarded_paths = (
+        "skills/conductor-sweep/SKILL.md",
+        "skills/conductor-sweep/scripts/conductor_sweep_gate.py",
+        "skills/conductor-sweep/tests/test_conductor_sweep_gate.py",
+        "skills/conductor-sweep/tests/test_conductor_sweep_skill.py",
+        "skills/stay-on-current-branch/SKILL.md",
+        "skills/skill-gap-review/SKILL.md",
+    )
+    for doc_path in (fork_md, split_plan):
+        pattern = _extract_leak_guard_regex(doc_path)
+        assert "conductor-sweep" in pattern, (
+            f"{doc_path.name} grep -E regex must include conductor-sweep"
+        )
+        for rel_path in guarded_paths:
+            assert re.search(pattern, rel_path) is not None, (
+                f"{doc_path.name} regex failed to match {rel_path}"
+            )
