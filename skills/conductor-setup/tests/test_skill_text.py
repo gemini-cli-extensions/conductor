@@ -745,3 +745,67 @@ def test_readme_documents_optional_graphify() -> None:
         "Always verify against live files",
     ):
         assert expected in section, expected
+
+
+def test_lifecycle_skills_wire_lessons_autonomy_and_decision_log() -> None:
+    """CON-49: lifecycle skills wire lessons, autonomy, and decision log."""
+    new_track = _read("conductor-new-track", "SKILL.md")
+    for expected in (
+        "lessons_store.py",
+        "decision_log.py",
+        "Autonomy Policy",
+        "project_configured",
+    ):
+        assert expected in new_track, f"new-track missing {expected}"
+    assert "tech-stack-log.md" not in new_track
+    default_load_part = new_track.split("### 2.1a", 1)[0]
+    assert "execution-modes.md" not in default_load_part
+
+    implement = _read("conductor-implement", "SKILL.md")
+    for expected in (
+        "lessons_store.py",
+        "decision_log.py",
+        "Autonomy Policy",
+        "project_configured",
+        "Hard Escalation Boundary",
+        "check-loop",
+        "decisions.md",
+        "conductor/lessons.md",
+    ):
+        assert expected in implement, f"implement missing {expected}"
+    assert "execution-modes.md" not in implement
+    assert "tech-stack-log.md" not in implement
+    sec_36 = implement.split("### 3.6 Reconcile Track Plan", 1)[1].split(
+        "---", 1
+    )[0]
+    assert "decisions.md" in sec_36
+    assert "conductor/lessons.md" in sec_36
+    close_out_pos = implement.index("Enter Close-Out & Reconcile Mode")
+    mode_pos = implement.index("Check `## Execution Mode`")
+    in_progress_pos = implement.index("Update Status to 'In Progress'")
+    assert close_out_pos < mode_pos < in_progress_pos
+
+    status = _read("conductor-status", "SKILL.md")
+    for expected in (
+        "### 2.5 Lessons & Supervisor Decisions (optional)",
+        "lessons_store.py",
+        "decision_log.py",
+        "project_configured",
+        "decisions.md",
+    ):
+        assert expected in status, f"status missing {expected}"
+    assert "execution-modes.md" not in status
+    assert "tech-stack-log.md" not in status
+
+    rule_path = SKILLS.parent / "rules" / "conductor_antigravity.md"
+    rule_text = rule_path.read_text(encoding="utf-8")
+    for expected in (
+        "learning",
+        "Approve",
+        "Correct & save lesson",
+        "Skip",
+        "10",
+        "20",
+        "30",
+    ):
+        assert expected in rule_text, f"antigravity rule missing {expected}"
