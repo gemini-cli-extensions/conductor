@@ -22,7 +22,9 @@ These operational standards govern the user interface and conversational experie
     -   unified target intake and track selection or auto-creation (`conductor-implement`),
     -   legacy-track triage for existing tracks missing `## Execution Mode`,
     -   execution-mode confirmation and override prompts (`conductor-new-track` and `conductor-implement`),
-    -   legacy `teamwork` / `teamwork [skip-interview]` re-routing to `sequential`, `epic-governor`, or `swarm`, and
+    -   legacy `teamwork` / `teamwork [skip-interview]` re-routing to `sequential`, `epic-governor`, or `swarm`,
+    -   `learning`-mode dry-run proposals (`Approve` / `Correct & save lesson` / `Skip`),
+    -   autonomy graduation milestone prompts (`10` / `20` / `30`), and
     -   post-execution close-out resume (`conductor-review` and **Finishing a Track**).
 -   **In-Session vs. User-Invoked Slash Commands:** In Antigravity, `sequential` (in **Orchestrator**) and `epic-governor` run in-session after user confirmation, whereas `/swarm` and `/goal` are user-invoked slash commands—never silently auto-invoke `/swarm` or `/goal`. When handing off to `/swarm ...`, `/goal /conductor-implement <track_id>`, or `/goal /swarm ...`, output exact copy-pasteable top-level commands referencing `plan.md`, the linked tracker issue or parent epic (or `spec.md`), and the mandatory **Return Step** (`When execution completes, run /conductor-implement <track_id> to reconcile plan.md and close out via conductor-review.`).
 -   **Greenfield-Only `/teamwork` Boundary:** `/teamwork` is reserved strictly for greenfield projects with no epic or Conductor track yet; `conductor-implement` never hands off to `/teamwork` (nor does `conductor-new-track`).
