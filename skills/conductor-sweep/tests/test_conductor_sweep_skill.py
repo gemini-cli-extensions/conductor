@@ -6,6 +6,10 @@ import re
 from pathlib import Path
 
 SKILL_MD = Path(__file__).resolve().parents[1] / "SKILL.md"
+_NEGATION_RE = re.compile(
+    r"\b(never|forbid|must never|prohibit|not)\b",
+    flags=re.IGNORECASE,
+)
 
 
 def _parse_frontmatter(text: str) -> dict[str, str]:
@@ -20,13 +24,31 @@ def _parse_frontmatter(text: str) -> dict[str, str]:
     return fields
 
 
+def _hard_prohibitions_line_indices(lines: list[str]) -> set[int]:
+    """Returns line indices strictly inside the Hard Prohibitions section."""
+    indices: set[int] = set()
+    in_section = False
+    for idx, line in enumerate(lines):
+        stripped = line.strip()
+        if stripped == "### Hard Prohibitions":
+            in_section = True
+            continue
+        if in_section and (stripped == "---" or stripped.startswith("##")):
+            in_section = False
+        if in_section:
+            indices.add(idx)
+    return indices
+
+
 def test_conductor_sweep_skill_frontmatter_and_safety_clauses() -> None:
-    """Verifies required frontmatter, setup, runtime, inspect, and safety clauses."""
+    """Verifies frontmatter, setup, runtime, inspect, and safety clauses."""
     text = SKILL_MD.read_text(encoding="utf-8")
     frontmatter = _parse_frontmatter(text)
 
     assert frontmatter.get("name") == "conductor-sweep"
-    assert frontmatter.get("description"), "description frontmatter must be non-empty"
+    assert frontmatter.get("description"), (
+        "description frontmatter must be non-empty"
+    )
     assert "name: conductor-sweep" in text
     assert "description:" in text
 
@@ -53,6 +75,10 @@ def test_conductor_sweep_skill_frontmatter_and_safety_clauses() -> None:
     for token in required_tokens:
         assert token in text, f"missing required clause token: {token}"
 
+    lines = text.splitlines()
+    prohibition_lines = _hard_prohibitions_line_indices(lines)
+    assert prohibition_lines, "### Hard Prohibitions section must be non-empty"
+
     prohibited_tokens = (
         "command(*)",
         "ManageSidecar",
@@ -62,14 +88,10 @@ def test_conductor_sweep_skill_frontmatter_and_safety_clauses() -> None:
     )
     for token in prohibited_tokens:
         assert token in text, f"missing explicit prohibition for: {token}"
-        # Ensure each prohibited token appears in a line with explicit negation.
-        matching_lines = [line for line in text.splitlines() if token in line]
+        matches = [
+            (idx, line) for idx, line in enumerate(lines) if token in line
+        ]
         assert any(
-            re.search(
-                r"\b(never|forbid|must never|prohibit|not)\b",
-                line,
-                flags=re.IGNORECASE,
-            )
-            or "Hard Prohibitions" in text[: text.index(line)]
-            for line in matching_lines
+            _NEGATION_RE.search(line) is not None or idx in prohibition_lines
+            for idx, line in matches
         ), f"prohibited token {token!r} must appear in an explicit prohibition"
