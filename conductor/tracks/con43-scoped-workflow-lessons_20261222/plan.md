@@ -28,7 +28,7 @@
 
 ## Wave 4: Fork-Only `epic-governor` Wiring
 
-- [ ] Task: Wire `lessons_store.py` and `decision_log.py` anti-loop audit trail into fork-only `skills/epic-governor/SKILL.md` (CON-60)
+- [x] Task: Wire `lessons_store.py` and `decision_log.py` anti-loop audit trail into fork-only `skills/epic-governor/SKILL.md` (CON-60) (0bb2d21)
 
 ## Close-Out
 
