@@ -160,10 +160,8 @@
 -   **Boost:** Use only approved libraries (e.g., Call Traits, Compressed Pair,
     BGL, Property Map, Iterator, etc.).
 -   **Aliases:** Use `using` instead of `typedef`. Public aliases must be
-    documented.
+    documented, including their intent. Don't use in public API for convenience.
 -   **Ownership:** Single fixed owner. Transfer via smart pointers.
--   **Aliases:** Document intent. Don't use in public API for convenience.
-    `using` > `typedef`.
 -   **Switch:** Always include `default`. Use `[[fallthrough]]` for explicit
     fallthrough.
 -   **Comments:** Document File, Class, Function (params/return). Use `//` or
