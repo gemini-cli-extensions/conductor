@@ -25,4 +25,4 @@
 ## Phase 3: Verification, Plan Reconciliation & Close-Out
 
 - [x] Task 3.1: Verify fork-only diff scope (`git diff --name-only <base_sha>...HEAD | grep -vE '^(conductor/|skills/epic-governor/)'` outputs zero lines) (0bb2d21)
-- [ ] Task 3.2: Reconcile `plan.md`, check documentation sync (`No-docs-needed reason`), and run `conductor-review` / `linear-review` close-out
+- [x] Task 3.2: Reconcile `plan.md`, check documentation sync (`No-docs-needed reason`), and run `conductor-review` / `linear-review` close-out (0bb2d21)
