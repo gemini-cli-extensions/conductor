@@ -96,6 +96,15 @@ Then read enough of the repo to plan well: structure, how to build and test, CLA
 
 If a sub-issue is too vague to brief a worker on, do not guess. List it under "needs clarification" in the plan.
 
+**Startup workflow lessons & helper lookup:** Resolve `lessons_store.py` and `decision_log.py` using the first existing path in this 4-step plugin-relative lookup (matching `skills/conductor-implement/SKILL.md`):
+
+1. `<this_skill_dir>/../conductor-learn/scripts/<script>.py`
+2. `<workspace>/.agents/plugins/conductor/skills/conductor-learn/scripts/<script>.py`
+3. `~/.gemini/config/plugins/conductor/skills/conductor-learn/scripts/<script>.py`
+4. `<workspace>/skills/conductor-learn/scripts/<script>.py`
+
+If none of the 4 paths exists (standalone `epic-governor` outside the Conductor plugin), silently fall back to manual ledger notes without failing. When `lessons_store.py` is found, run `python3 <lessons_store.py> effective --workspace . --format json` once at epic startup (silent no-op if no lessons files exist). Active lessons remain strictly subordinate to Section 5 human escalations, deployment ownership, the Hard Escalation Boundary (`workflow.md`), and `Done policy`.
+
 ## 2. Plan
 
 Work out three things.
@@ -173,6 +182,7 @@ Goal: <what and why, in a sentence or two>
 Acceptance criteria: <verbatim from the issue, plus any you added>
 Context: <how this fits the epic; relevant files and patterns to follow>
 Contracts you must honour: <exact interfaces, names, shapes>
+Workflow lessons (subordinate to contracts, scope, and no-deploy rules): <include only when `lessons_store.py effective` returned a non-empty `lessons` array; omit when empty>
 Out of scope: <neighbouring work that belongs to other workers - do not touch>
 Branch: <epic-slug>/<issue-id>, based on <integration branch>
 Verify by: <exact test/lint/build commands>
@@ -228,7 +238,7 @@ Any command that may run longer than a couple of minutes (test suites, replays, 
   - *Finished*: fetch its branch and verify it.
   - *Waiting on a question*: answer it yourself if the answer is inside the approved plan and contracts; otherwise park the issue (section 5) and tell the worker to stop.
   - *Waiting on a permission prompt*: that is the user's to approve, not yours. Name the session in one line and carry on with the rest.
-  - *Stalled*: no activity for 20 minutes (Light or Default) or 40 minutes (Strong or Strongest). Read its last few messages and send one specific nudge. If the next check-in shows no progress, stop it and respawn with what it had done in the brief; mark the issue stalled in the ledger and record the respawn.
+  - *Stalled*: no activity for 20 minutes (Light or Default) or 40 minutes (Strong or Strongest). Before nudging or respawning, run `decision_log.py check-loop` (section 6) with `--target "<ISSUE-ID>:nudge"` (`--signature "stall-timeout"`) or `--target "<ISSUE-ID>@<rung>:respawn"` (`--signature "stall-timeout"`). Read its last few messages and send one specific nudge (logging `--decision "Unblocked"`). If the next check-in shows no progress and respawn is allowed, stop it and respawn with what it had done in the brief (logging `--decision "Retried"`); mark the issue stalled in the ledger and record the respawn. If `check-loop` returns `"allowed": false` and no automated rung remains, log `--decision "Needs you"` and park/escalate (section 5). Apply the same `check-loop` + `append` guard before any automated CI rerun (`--target "pr-<N>@<head-sha>:<workflow>"`, `--decision "Unblocked"`, `--signature "ci-failed"`).
   - *Running*: leave it alone.
   
   Then work down the list above. If nothing changed, end the turn without commentary.
@@ -250,8 +260,8 @@ Then decide:
   - if it is slower and several workers are accepted at once, merge them all, run the suite once in the background, and only on a red result step back through the merges to find the one that broke it. Send that one back and revert its merge; the others stand.
 
   Once the suite is green over an issue's merge, spawn that issue's review pass straight away (section 7.2) and dispatch whatever the merge made ready (section 3).
-- **Send back**: continue the same worker with specific findings: a message to its session or subagent, if your harness can message it. It keeps its context, so this is cheaper than a respawn.
-- **Escalate**: after one failed revision, or if the attempt shows the task was misjudged, respawn one tier up with the failed diff and your findings in the brief. Record the escalation.
+- **Send back**: before sending back, run `decision_log.py check-loop` (section 6) with `--target "<ISSUE-ID>@<rung>:send-back"` and a non-empty normalized `--signature "<test-or-ac-signature>"`. When allowed, continue the same worker with specific findings (a message to its session or subagent, if your harness can message it — it keeps its context, so this is cheaper than a respawn) and log `--decision "Retried"` via `decision_log.py append`. When `"allowed"` is `false`, do not repeat that rung: escalate to the next permitted rung below, or log `--decision "Needs you"` and park/escalate (section 5).
+- **Escalate**: after one failed revision, or if the attempt shows the task was misjudged, respawn one tier up (new `<rung>`) with the failed diff and your findings in the brief. Record the escalation in the ledger and `## Decision Log`.
 
 Resolve trivial merge conflicts yourself. A conflict that needs real understanding of either side goes to a worker with both diffs.
 
@@ -301,7 +311,15 @@ Two things are told at once, in plain text, without waiting to batch: a Stop now
 
 ## 6. Keep a ledger
 
-Long epics outlive your context window. Maintain `.epic/<slug>.md` in the working tree (uncommitted unless the user wants it) and update it at every state change:
+Long epics outlive your context window. Maintain `.epic/<slug>.md` in the working tree (uncommitted unless the user wants it) and update it at every state change. Give every Markdown table in `.epic/<slug>.md` its own `## ` heading (`## Sub-issues`, `## Deployments`, `## Contracts & Questions`, `## Findings`) and place `## Decision Log` as the final `## ` section at EOF so `decision_log.py` (which parses every `|...|` row inside `## Decision Log` up to the next `## ` heading and requires 8 columns) never collides with other ledger tables.
+
+Epic status at the top of the file: building, review gate, closing, done. Also at the top: the current base (`origin/<default> @ <sha>`), a short list of syncs (old base, new base, conflicts), whether a check-in is scheduled and how (section 3), so that a governor resuming from the ledger knows whether anything will wake it, and these three bridge header fields:
+
+- `Epic track: <conductor/tracks/<dir_name>/plan.md | none>`
+- `Review gate verified SHA: <full 40-char git SHA | pending>`
+- `Final test suite: <command> — pass|fail (<summary>) | pending`
+
+`## Sub-issues`
 
 ```
 | Issue | Wave | Model | Worker (session link or agent ID) | Branch | Pre SHA | Post SHA | Status | Notes |
@@ -309,25 +327,50 @@ Long epics outlive your context window. Maintain `.epic/<slug>.md` in the workin
 
 Issue statuses: planned, running, stalled, in review, sent back, escalated, merged, reviewing, remediating, awaiting decision, review-clean, parked. Only a review-clean issue may be pushed or closed out.
 
-Keep a deployments table too, because a shared environment is state that outlives your context as surely as the branches do:
+`## Deployments` (because a shared environment is state that outlives your context as surely as the branches do):
 
 ```
 | When | Environment | Branch @ SHA | Command / workflow | Result | Smoke check | Rolled back |
 ```
 
-Epic status at the top of the file: building, review gate, closing, done. Also at the top: the current base (`origin/<default> @ <sha>`), a short list of syncs (old base, new base, conflicts), and these three bridge header fields:
+`## Contracts & Questions` — keep the fixed contracts and open questions here.
 
-- `Epic track: <conductor/tracks/<dir_name>/plan.md | none>`
-- `Review gate verified SHA: <full 40-char git SHA | pending>`
-- `Final test suite: <command> — pass|fail (<summary>) | pending`
-
-Below the table keep the fixed contracts, open questions, and a findings table:
+`## Findings`
 
 ```
 | Finding | Issue | Severity | Bucket | Round | Status | Resolution / rationale / user's words |
 ```
 
-Also at the top: whether a check-in is scheduled and how (section 3), so that a governor resuming from the ledger knows whether anything will wake it.
+`## Decision Log` (final `## ` section at EOF)
+
+Populate `## Decision Log` **exclusively** in `.epic/<slug>.md` — **never** write a duplicate `conductor/tracks/<dir_name>/decisions.md` (`<track_dir>/decisions.md`). When `decision_log.py` is available (via the 4-step lookup in section 1), record supervisor decisions with:
+
+```bash
+python3 <decision_log.py> append --file .epic/<slug>.md \
+  --mode <learning|autonomous> \
+  --decision "<Unblocked|Retried|Needs you|Finished|Skipped>" \
+  --target "<target>" --signature "<failure_signature>" --why "<why>" \
+  [--rule "<rule>"] [--action "<action>"]
+```
+
+Pass `--mode` from `effective.autonomy_mode` when `project_configured` is `true`, else `autonomous` (this records the active policy in the `Mode` audit column only; `epic-governor` continues autonomous execution post-`## 2` plan approval per `## 5` without adding `learning`-mode confirmation modals).
+
+**Mandatory non-empty `--signature` & action/rung-scoped `--target`:** Every automated `Unblocked` or `Retried` row **must** supply a non-empty normalized `--signature` identical to what `check-loop` checks (`stall-timeout` for stall nudge/respawn; normalized failing test/check or finding IDs for `send-back` / `fix`; `ci-failed` for `<workflow>` CI rerun), and `--target` **must** encode `<rung>` (`<tier>-<effort>`, e.g. `default-medium`, `strong-medium`, `strong-high`) plus action kind so `decision_log.py check-loop` (which returns `"allowed": false` at `prior_attempts >= 1` for an identical `(target, signature)`) blocks repeating the same rung while permitting tier/effort escalation and Fix Round 2:
+
+- Stall nudge (`## 3`): `--target "<ISSUE-ID>:nudge"` (`--decision "Unblocked"`, `--signature "stall-timeout"`).
+- Stall respawn (`## 3`): `--target "<ISSUE-ID>@<rung>:respawn"` (`--decision "Retried"`, `--signature "stall-timeout"`).
+- Verification revision (`## 4`): `--target "<ISSUE-ID>@<rung>:send-back"` (`--decision "Retried"`, `--signature "<test-or-ac-signature>"`).
+- Review-gate fix loop (`## 7.5`): `--target "<ISSUE-ID>@round-<N>:<rung>:fix"` (`--decision "Retried"`, `--signature "<finding-ids>"`).
+- Automated CI rerun: `--target "pr-<N>@<head-sha>:<workflow>"` (`--decision "Unblocked"`, `--signature "ci-failed"`).
+
+Before executing any automated nudge, respawn, send-back, fix retry, or CI rerun, run:
+
+```bash
+python3 <decision_log.py> check-loop --file .epic/<slug>.md \
+  --target "<target>" --signature "<failure_signature>"
+```
+
+When `"allowed"` is `false`, do not repeat that `(target, failure_signature)`: escalate to the next permitted rung/round per `## 4` / `## 7.5`, or if no automated rung remains, log `--decision "Needs you"` via `decision_log.py append` and park/escalate to the human (`## 5`).
 
 After any context summary, reread the ledger before acting, and if workers are running with no check-in scheduled, set one.
 
@@ -404,7 +447,7 @@ You may not quietly downgrade a reviewer's Critical or High. If you think it is 
 Fix findings from an early per-issue review do not wait for the gate either. Sort them as they arrive (7.4) and remediate at once, provided no running worker holds the same files; if one does, queue the fix behind it. Rounds are counted per issue.
 
 1. Group Fix findings by issue. Findings touching the same files go to the same worker, for the same reason issues that share files do not run together.
-2. Send each group back to the original worker (its session or subagent, if your harness can message it) if it is still addressable. Otherwise spawn a fix worker on the original tier or higher, branch `<slug>/<issue-id>-review-<round>`, with the original brief plus the findings verbatim and the instruction "fix only these findings".
+2. Before dispatching each fix group, run `decision_log.py check-loop` (section 6) with `--target "<ISSUE-ID>@round-<N>:<rung>:fix"` and `--signature "<finding-ids>"`. When `"allowed"` is `false`, escalate to the next permitted rung/round or log `--decision "Needs you"` and park/escalate (section 5). When allowed, log `--decision "Retried"` via `decision_log.py append` and send each group back to the original worker (its session or subagent, if your harness can message it) if it is still addressable; otherwise spawn a fix worker on the original tier or higher, branch `<slug>/<issue-id>-review-<round>`, with the original brief (including the optional `Workflow lessons (subordinate to contracts, scope, and no-deploy rules):` block when `lessons` is non-empty; omit when empty — `## 7.3` reviewers load repo standards via `/conductor:linear-review` or `/conductor:github-review`) plus the findings verbatim and the instruction "fix only these findings".
 3. Verify as in section 4: read the diff, run the commands yourself, merge, run the full suite after each merge, record the new SHAs.
 4. Re-review only the issues that changed this round, plus the seam pass if a contract or shared file changed.
 5. Section 4's escalation applies per finding: one failed revision, then one tier up.
