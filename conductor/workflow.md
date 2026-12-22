@@ -273,19 +273,19 @@ Before marking any task complete, verify:
 
 ```bash
 # No package install required for Markdown skills.
-# Tracker tests: uv run --with pytest pytest skills/conductor-setup/tests/ skills/conductor-setup/assets/github/tests/ skills/conductor-setup/assets/linear/tests/ skills/conductor-sweep/tests/
+# Tracker tests: uv run --with pytest pytest skills/conductor-setup/tests/ skills/conductor-setup/assets/github/tests/ skills/conductor-setup/assets/linear/tests/ skills/conductor-sweep/tests/ skills/epic-governor/tests/
 ```
 
 ### Daily Development
 
 ```bash
-uv run --with pytest pytest skills/conductor-setup/tests/ skills/conductor-setup/assets/github/tests/ skills/conductor-setup/assets/linear/tests/ skills/conductor-sweep/tests/
+uv run --with pytest pytest skills/conductor-setup/tests/ skills/conductor-setup/assets/github/tests/ skills/conductor-setup/assets/linear/tests/ skills/conductor-sweep/tests/ skills/epic-governor/tests/
 ```
 
 ### Before Committing
 
 ```bash
-uv run --with pytest pytest skills/conductor-setup/tests/ skills/conductor-setup/assets/github/tests/ skills/conductor-setup/assets/linear/tests/ skills/conductor-sweep/tests/
+uv run --with pytest pytest skills/conductor-setup/tests/ skills/conductor-setup/assets/github/tests/ skills/conductor-setup/assets/linear/tests/ skills/conductor-sweep/tests/ skills/epic-governor/tests/
 ```
 
 ## Testing Requirements
