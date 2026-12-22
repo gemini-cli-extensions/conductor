@@ -25,4 +25,4 @@
 
 - [x] Task 3.1: Append `skills/epic-governor/tests/` to the three `pytest` commands in `conductor/workflow.md`, verify 5-dir `pytest` passes, and commit (`chore(conductor): add skills/epic-governor/tests to fork workflow.md (CON-42)`) (d0446d1)
 - [x] Task 3.2: Verify zero upstream-eligible files touched (`git diff --name-only origin/main...HEAD | grep -vE '^(conductor/|skills/epic-governor/)'`) and run `claude plugin validate .` (d0446d1)
-- [ ] Task 3.3: Reconcile `plan.md`, run `conductor-review` / `linear-review`, and close out track
+- [x] Task 3.3: Reconcile `plan.md`, run `conductor-review` / `linear-review`, and close out track (a2223c8)
