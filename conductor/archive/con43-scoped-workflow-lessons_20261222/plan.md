@@ -32,4 +32,4 @@
 
 ## Close-Out
 
-- [ ] Task: Reconcile parent epic `CON-43` and close out via `conductor-review`
+- [x] Task: Reconcile parent epic `CON-43` and close out (sub-issues Done, PRs #10 and #15 merged; follow-ups CON-65, CON-66)
