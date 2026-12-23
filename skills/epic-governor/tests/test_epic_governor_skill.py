@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import re
 import subprocess
 import sys
 from pathlib import Path
+from types import ModuleType
 
 import pytest
 
@@ -19,6 +21,27 @@ DECISION_LOG_SCRIPT = (
     / "scripts"
     / "decision_log.py"
 )
+SWEEP_GATE_SCRIPT = (
+    REPO_ROOT
+    / "skills"
+    / "conductor-sweep"
+    / "scripts"
+    / "conductor_sweep_gate.py"
+)
+SUB_ISSUES_COLUMNS = [
+    "Issue",
+    "Wave",
+    "Requested Model (Effort)",
+    "Executed Model",
+    "Worker (session link or task/agent ID)",
+    "Branch",
+    "Pre SHA",
+    "Post SHA",
+    "Fix Rounds",
+    "Escalations",
+    "Status",
+    "Notes",
+]
 
 
 def _parse_frontmatter(text: str) -> dict[str, str]:
@@ -265,3 +288,328 @@ def test_decision_log_multi_table_epic_ledger_subprocess(
     assert "| R1 | CON-60 | Medium | Fix | 1 | open | add test |" in updated
     assert "## Decision Log" in updated
     assert "CON-60@default-medium:send-back" in updated
+
+
+def _section(heading_prefix: str) -> str:
+    """Returns the SKILL.md section whose heading starts with the prefix."""
+    text = SKILL_MD.read_text(encoding="utf-8")
+    level = heading_prefix.split(" ", 1)[0]
+    match = re.search(
+        rf"^{re.escape(heading_prefix)}.*?(?=^#{{2,{len(level)}}} |\Z)",
+        text,
+        flags=re.DOTALL | re.MULTILINE,
+    )
+    assert match is not None, f"missing section: {heading_prefix}"
+    return match.group(0)
+
+
+def _role_rows() -> dict[str, list[str]]:
+    """Parses the section 2 role table into role -> remaining cells."""
+    rows: dict[str, list[str]] = {}
+    in_table = False
+    for line in _section("## 2.").splitlines():
+        if line.startswith("| Role |"):
+            in_table = True
+            continue
+        if in_table and not line.startswith("|"):
+            break
+        if in_table and not line.startswith("|--"):
+            cells = [cell.strip() for cell in line.strip("|").split("|")]
+            role = re.match(r"\*\*(.+?)\*\*", cells[0])
+            assert role is not None, f"role cell must be bold: {line}"
+            rows[role.group(1)] = cells[1:]
+    assert rows, "section 2 must contain the role table"
+    return rows
+
+
+def _load_sweep_gate() -> ModuleType:
+    """Imports conductor_sweep_gate.py from its script path."""
+    name = "conductor_sweep_gate_for_epic_governor"
+    spec = importlib.util.spec_from_file_location(name, SWEEP_GATE_SCRIPT)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_harness_mapping_clauses() -> None:
+    """Verifies the CON-63 Antigravity and T3 Code mappings."""
+    mapping = _section("### Map this skill onto your harness")
+    antigravity, separator, t3_code = mapping.partition(
+        "**T3 Code mapping:**"
+    )
+    assert separator, "T3 Code mapping must be present"
+    assert "**Antigravity mapping:**" in antigravity
+
+    for token in (
+        "invoke_subagent",
+        'Workspace: "share"',
+        'Workspace: "branch"',
+        'Workspace: "inherit"',
+        "send_message",
+        "schedule",
+        "manage_task",
+        "WaitMsBeforeAsync",
+        "update_steps",
+    ):
+        assert token in antigravity, f"missing Antigravity token: {token}"
+
+    for token in (
+        "orchestrator_capabilities",
+        'search: "antigravity"',
+        "tool_search",
+        "delegate_task",
+        'isolation: "worktree"',
+        'mode: "async"',
+        "target.options",
+        "thought_level",
+        "t3_thread_send",
+        "t3_pending_request",
+        "pendingApproval",
+        "task_cancel",
+        "schedule_task",
+        "watch_pull_request",
+        "pull_request_watch",
+        "executedModel",
+    ):
+        assert token in t3_code, f"missing T3 Code token: {token}"
+
+
+def test_role_table_routes_models_and_effort() -> None:
+    """Verifies each role's tier, effort and provider models."""
+    rows = _role_rows()
+    expected = {
+        "Light worker": (
+            "**Light**",
+            "gemini-4-hydrogen",
+            "Gemini Hydrogen (Medium)",
+            "claude-haiku-5-5",
+        ),
+        "Default worker": (
+            "**Default** · `medium`",
+            "gemini-4-neon",
+            "Gemini Neon (Medium)",
+            "claude-sonnet-5-6",
+        ),
+        "Strong worker": (
+            "**Strong** · `medium`",
+            "gemini-4-carbon",
+            "Gemini Carbon (Medium)",
+            "claude-opus-5-6",
+        ),
+        "Governor": (
+            "**Strong** · `medium`",
+            "gemini-4-carbon",
+            "Gemini Carbon (Medium)",
+            "claude-opus-5-6",
+        ),
+        "Review of Light / Default work": (
+            "**Default** · `high`",
+            "gemini-4-neon",
+            "Gemini Neon (High)",
+            "claude-sonnet-5-6",
+        ),
+        "Review of Strong / security work": (
+            "**Strong** · `medium`",
+            "gemini-4-carbon",
+            "Gemini Carbon (Medium)",
+            "claude-opus-5-6",
+        ),
+        "Whole-epic seam review": (
+            "**Strong** · `high`",
+            "gemini-4-carbon",
+            "Gemini Carbon (High)",
+            "claude-opus-5-6",
+        ),
+        "Strongest": (
+            "**Strongest**",
+            "gemini-4-neon",
+            "Gemini Neon (XHigh)",
+            "claude-fable-5-2",
+        ),
+    }
+    assert set(rows) == set(expected)
+    for role, tokens in expected.items():
+        cells = rows[role]
+        assert len(cells) == len(tokens), f"wrong column count: {role}"
+        for cell, token in zip(cells, tokens):
+            assert token in cell, f"{role}: {token!r} not in {cell!r}"
+
+    assert set(rows["Strongest"]).isdisjoint(rows["Whole-epic seam review"])
+
+
+def test_governor_target_and_escalation_ladders() -> None:
+    """Verifies the Strong governor and the Strongest human gate."""
+    governor = _section("## 0.")
+    assert "**Strong** at `medium`" in governor
+    assert "strongest model available" not in governor
+    assert "last resort" in governor
+
+    plan = _section("## 2.")
+    assert (
+        "| Issue | Summary | Model (Effort) | Why this model | Touches "
+        "| Waits for |"
+    ) in plan
+    assert "**Start low**" in plan
+
+    verify = _section("## 4.")
+    for rungs in (
+        ("Hydrogen", "Neon (Medium)", "Carbon (Medium)", "Carbon (High)"),
+        ("Haiku", "Sonnet", "Opus 5.6 (medium)", "Opus 5.6 (high)"),
+    ):
+        ladder = next(
+            (
+                line
+                for line in verify.splitlines()
+                if "→" in line and all(rung in line for rung in rungs)
+            ),
+            None,
+        )
+        assert ladder is not None, f"missing escalation ladder: {rungs}"
+        positions = [ladder.index(rung) for rung in rungs]
+        assert positions == sorted(positions)
+        assert "stop and ask" in ladder
+    for rung in ("light-medium", "default-medium", "strong-high"):
+        assert rung in verify, f"missing rung name: {rung}"
+
+    for heading in ("## 5.", "### 7.4"):
+        assert re.search(
+            r"Strong[^\n]*`high`[^\n]*Strongest", _section(heading)
+        ), f"{heading} must gate Strongest after Strong at high"
+
+
+def test_reviews_are_tiered_deduplicated_and_delta_only() -> None:
+    """Verifies reviewer tiers, single review pass and delta re-reviews."""
+    verify = _section("## 4.")
+    assert "spawn a reviewer agent with the diff" not in verify
+    assert "one independent review" in verify
+
+    reviewers = _section("### 7.3")
+    for token in (
+        "Default at `high`",
+        "Strong at `medium`",
+        "Strong at `high`",
+    ):
+        assert token in reviewers, f"missing reviewer tier: {token}"
+    assert "Strongest for the seam pass" not in reviewers
+
+    fix_loop = _section("### 7.5")
+    assert "<Fix Pre SHA>..<Fix Post SHA>" in fix_loop
+    assert (
+        "<Initial Post SHA> (r<round>: <Fix Pre SHA>..<Fix Post SHA>)"
+        in fix_loop
+    )
+    assert "delta" in fix_loop
+
+
+def test_waking_children_and_sweep_coordination() -> None:
+    """Verifies the check-in split and Conductor Sweep PR-watch default."""
+    dispatch = _section("## 3.")
+    assert "Local-worktree waking children" in dispatch
+    assert "Remote / unlinked-checkout sessions" in dispatch
+
+    read_epic = _section("## 1.")
+    for token in (
+        ".conductor-sweep/config.json",
+        "GetSidecars",
+        "ANTIGRAVITY_CSRF_TOKEN",
+        "Conductor Sweep",
+    ):
+        assert token in read_epic, f"missing Sweep detection token: {token}"
+
+    plan = _section("## 2.")
+    assert "off (Conductor Sweep active)" in plan
+    assert (
+        "off (Conductor Sweep configured — confirm if disabled)" in plan
+    )
+    close_out = _section("## 8.")
+    assert "safe_nudges" in close_out
+    assert "requested vs. executed model" in close_out
+
+
+def test_ledger_format_works_with_sweep_and_decision_log(
+    tmp_path: Path,
+) -> None:
+    """Verifies the documented ledger parses in both companion scripts."""
+    ledger_section = _section("## 6.")
+    header = next(
+        line
+        for line in ledger_section.splitlines()
+        if line.startswith("| Issue | Wave |")
+    )
+    columns = [cell.strip() for cell in header.strip("|").split("|")]
+    assert columns == SUB_ISSUES_COLUMNS
+
+    # The documented template itself must be readable, not only our fixture.
+    gate = _load_sweep_gate()
+    documented = {
+        match.group(1).lower(): match.group(2)
+        for match in gate._EPIC_FIELD_RE.finditer(ledger_section)
+    }
+    assert documented == {
+        "status": "<building | review gate | closing | done>",
+        "track": "<conductor/tracks/<dir_name>/plan.md | none>",
+    }
+
+    ledger = tmp_path / ".epic" / "example.md"
+    ledger.parent.mkdir()
+    row = [
+        "CON-63",
+        "1",
+        "claude-sonnet-5-6 (medium)",
+        "claude-sonnet-5-6",
+        "task-1",
+        "example/con-63",
+        "aaa",
+        "bbb (r1: ccc..ddd)",
+        "1",
+        "none",
+        "review-clean",
+        "",
+    ]
+    assert len(row) == len(columns)
+    ledger.write_text(
+        "# Epic: example\n\n"
+        "Epic status: closing\n"
+        "Epic track: conductor/tracks/example/plan.md\n\n"
+        "## Sub-issues\n\n"
+        f"{header}\n"
+        f"|{' --- |' * len(columns)}\n"
+        f"| {' | '.join(row)} |\n\n"
+        "## Decision Log\n",
+        encoding="utf-8",
+    )
+
+    def _run_cli(*args: str) -> str:
+        proc = subprocess.run(
+            [sys.executable, str(DECISION_LOG_SCRIPT), *args],
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+        assert proc.returncode == 0, proc.stderr
+        return proc.stdout
+
+    _run_cli(
+        "append",
+        "--file",
+        str(ledger),
+        "--mode",
+        "autonomous",
+        "--decision",
+        "Retried",
+        "--target",
+        "CON-63@round-1:default-medium:fix",
+        "--signature",
+        "R1",
+        "--why",
+        "Fix round 1",
+    )
+    summary = _run_cli("summary", "--file", str(ledger))
+    assert "Retried" in summary
+
+    epics = gate._scan_epics(tmp_path)
+    assert len(epics) == 1
+    assert epics[0]["epic_status"] == "closing"
+    assert epics[0]["epic_track"] == "conductor/tracks/example/plan.md"

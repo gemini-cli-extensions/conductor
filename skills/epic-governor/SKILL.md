@@ -29,10 +29,26 @@ Where this skill says "spawn a worker", "message the worker", "run in the backgr
 
 **External async triggers:** Commands that start remote or external work and exit synchronously (`gh run rerun`, `gh pr create`, CI workflow or deploy dispatches) do not wake the harness automatically. Never leave external checks or merges pending without either setting a **Scheduled wake-up** (`Running`) or handing off the exact action to the user (`Needs you`).
 
-**Antigravity mapping:**
-- **Scheduled wake-up:** `schedule` (`DurationSeconds` for one-shot CI or deploy re-checks; `CronExpression` for recurring ~10m session check-ins; cancel with `manage_task` when nothing is running).
+**Antigravity mapping:** (native Antigravity app, IDE or CLI)
+- **Spawn a worker or reviewer:** `invoke_subagent`, always with an explicit `Model` from the section 2 role table; without one the child inherits the governor's Strong model.
+  - *Code workers:* `TypeName: "self"`, `Workspace: "share"`. Each gets an isolated working copy on the parent's local git object store and commits straight onto the local branch `<epic-slug>/<issue-id>`, with no push to `origin`. Use `Workspace: "branch"` only if the host does not offer `"share"`.
+  - *Read-only reviewers:* `TypeName: "self"` or `"research"`, `Workspace: "inherit"`, on `epic/<slug>`.
+- **Message a running worker:** `send_message` (`Recipient: <conversationId>`).
+- **Scheduled wake-up:** `schedule` (`DurationSeconds` for one-shot CI or deploy re-checks; `CronExpression` for recurring ~10m check-ins on remote sessions only, see section 3; cancel with `manage_task` when nothing is running).
 - **Background command:** `run_command` backgrounds commands past `WaitMsBeforeAsync` and wakes the session on exit; synchronous `gh` or deploy triggers do not wake it.
 - **Step checklist (`update_steps`):** reaching `N/N` on a sub-task checklist must not exit the governor loop or drop the top status header and governor status block while CI, merges, or sub-issues remain open.
+
+**T3 Code mapping:** (T3's orchestration tools, whichever provider the governor runs on)
+- **List models and options:** call `orchestrator_capabilities` once when planning starts. Long catalogs are cut to a short list, so call `orchestrator_capabilities({ search: "antigravity" })` (or `search: "gemini-4"`) before mapping the Gemini tiers. Use only model and option IDs it returns.
+- **Deferred tools:** some clients list only `orchestrator_capabilities`, `delegate_task`, `task_status` and `tool_search` up front. There, load `t3_thread_send`, `task_cancel`, `schedule_task`, `t3_pending_request` and `watch_pull_request` (called `pull_request_watch` in some T3 versions) with `tool_search`, or your harness's equivalent, before first use.
+- **Spawn a worker or reviewer:** `delegate_task` with `title: "<ISSUE-ID> · <short title>"`, `mode: "async"` and `target: { providerInstanceId, model, options }`.
+  - *Workers:* `role: "implementation"`, `isolation: "worktree"`. The worktree forks from committed `HEAD` and leaves uncommitted edits out, so have `epic/<slug>` checked out with every merge committed before you dispatch. Workers commit locally on `<epic-slug>/<issue-id>` and do not push.
+  - *Read-only reviewers:* `role: "review"`, `isolation: "shared"`.
+  - *Effort:* always set `target.options`, because a child otherwise inherits the parent's. Use the option ID the catalog advertises for that model: `effort` on `claudeAgent`; the reasoning option (`role: "reasoning"`, usually `thought_level`) or a suffixed model ID on `antigravity`, which rejects `effort`. Pass `{}` to clear inherited options for a model that has no reasoning option.
+- **Wake-ups:** a child that completes, or blocks on a question or approval (`hasPendingQuestion: true` or `pendingApproval !== null`), wakes the governor. Never poll `task_status` on a running child.
+- **Send back, answer, cancel:** `t3_thread_send` (`threadId: childThreadId`) sends findings to the worker. `t3_pending_request` on `childThreadId` (`action: "read"`, then `"respond"`) answers a question that is inside the plan; a `pendingApproval` permission prompt belongs to the user. `task_cancel` (`taskId`) stops a stalled or superseded task.
+- **Check what ran:** compare `executedModel` in the result with the `model` you requested and record both in `.epic/<slug>.md`.
+- **External async waits:** after `gh pr create`, `gh run rerun` or a deploy dispatch leaves remote checks pending, set `schedule_task` (or `watch_pull_request` when PR watching is on). Disable or delete scheduled tasks when they are no longer needed.
 
 ## How every reply starts (and stays concise)
 
@@ -76,9 +92,9 @@ Rules for that header and the body below it:
 
 ## 0. Be on the right model
 
-The governor role needs the strongest model available, because every worker's output is only as good as the decomposition and the review behind it. Run it on the strongest model your harness offers (the Strongest tier in section 2).
+Run the governor on **Strong** at `medium` reasoning/effort (section 2 has the model for each provider). Decomposition and review need a strong model, but this is the longest-lived session in the epic and rereads its context every turn, so Strongest over-spends here. Strongest is a last resort for a single sub-issue, and only with the user's approval (section 5).
 
-Check which model this session is on (a session-info tool if you have one, otherwise your system prompt). If it is not the strongest, do not stop for that alone. Carry on reading the epic and planning, and raise it in the plan message (section 2) as one of the things the user decides:
+Check which model and effort this session is on (a session-info tool if you have one, otherwise your system prompt). If it is below Strong, or on Strongest without need, do not stop for that alone. Carry on reading the epic and planning, and raise it in the plan message (section 2) as one of the things the user decides:
 
 - Offer the user the switch, in the way your harness does it (a model picker, a `/model` command, or starting a new thread on that model with the plan you drafted and an instruction to use this skill). If they switch to a new thread, that thread is the governor and you stop.
 - If they approve the plan without taking either, continue on the current model and say so in the final report.
@@ -93,6 +109,8 @@ Find the epic from what the user gave you (ID, URL, name). Use whichever tracker
 For each sub-issue capture: goal, acceptance criteria, state, assignee, stated dependencies. Skip issues that are done, cancelled, or assigned to and in progress by a person; mention them in the plan rather than touching them.
 
 Then read enough of the repo to plan well: structure, how to build and test, CLAUDE.md or AGENTS.md conventions, which files each sub-issue is likely to touch, how the code is deployed (deploy scripts, Makefile or package.json targets, infrastructure as code, CI workflows that deploy on merge or tag, whether CI runs on billed hosted runners or a configurable/single self-hosted runner such as `vars.CI_RUNNER`, whether `push` to `<default>` is path-filtered, which environments exist and which are shared), and which review protocol applies (section 7.1: look for `conductor/linear.md` and `conductor/github.md`). When `conductor/linear.md` or `conductor/github.md` exists, scan `conductor/tracks/*/metadata.json` for a parent epic track matching the epic ID; if found, record `Epic track: conductor/tracks/<dir_name>/plan.md` in `.epic/<slug>.md`, and if absent while invoked directly (without `conductor-implement`), flag the missing parent epic track in the section 2 plan and offer to create it via `conductor-new-track` before spawning workers. Also note whether PR watching is an option: the repo is on GitHub, `gh` is signed in with an account that can push to it, and your harness can keep an agent running on a PR that is woken by CI failures, conflicts and review comments. Delegate wide searches to an Explore agent so only conclusions land in your context.
+
+**Conductor Sweep:** find out whether a scheduled sweep already supervises this workspace's PRs and CI. Check for `<workspace>/.conductor-sweep/config.json` first. Only when `ANTIGRAVITY_CSRF_TOKEN` is set in the shell, also query Antigravity's read-only `GetSidecars` RPC (`conductor-sweep` Part 3) to see whether this workspace's `conductor-sweep-*` sidecar has `enabled: true`. The result sets the PR watching default in section 2.
 
 If a sub-issue is too vague to brief a worker on, do not guess. List it under "needs clarification" in the plan.
 
@@ -122,21 +140,34 @@ Waves are a picture of the plan, not a barrier. An issue starts the moment the i
 | Light | Mechanical and fully specified: renames, copy changes, config, dependency bumps, boilerplate that follows an existing pattern |
 | Default | Well-scoped features and fixes with clear acceptance criteria, tests, ordinary refactors |
 | Strong | Ambiguous or cross-cutting work: design left open, subtle debugging, concurrency, data migrations, auth and security-sensitive code, anything where a wrong-but-plausible answer is expensive |
-| Strongest | Rarely. Only a sub-issue that is itself the hard core of the epic and that Strong has failed or clearly would |
+| Strongest | Never planned. A last resort after Strong at `high` has failed, and only once the user approves it (section 5) |
 
-Map the tiers onto the models your harness can actually reach, from one provider where you can, and write the mapping in the plan (for example: Light = a small fast model, Default = the provider's standard model, Strong = its top reasoning model, Strongest = the best model available anywhere in the harness). Two tiers may map to the same model. Never plan a worker on a model you cannot start.
+**Model and effort per role.** Set both explicitly on every spawn:
 
-When unsure between two tiers, pick the lower one if the acceptance criteria are testable (a failed attempt is cheap to detect and retry higher) and the higher one if they are not.
+| Role | Tier · Effort | T3 `antigravity` | Native Antigravity (`invoke_subagent`) | T3 `claudeAgent` |
+|---|---|---|---|---|
+| **Light worker** | **Light** · `low`/`medium` | `gemini-4-hydrogen` (or `gemini-3.8-flash`) @ `medium` | `Model: "flash"`, `"Gemini Helium (Medium)"` or `"Gemini Hydrogen (Medium)"`; `Workspace: "share"` | `claude-haiku-5-5` @ `effort: "medium"` |
+| **Default worker** | **Default** · `medium` | `gemini-4-neon` @ `medium` | `Model: "Gemini Neon (Medium)"`; `Workspace: "share"` | `claude-sonnet-5-6` @ `effort: "medium"` |
+| **Strong worker** (needs a stated reason) | **Strong** · `medium` | `gemini-4-carbon` @ `medium` (or `gemini-4-neon` @ `high`) | `Model: "Gemini Carbon (Medium)"`; `Workspace: "share"` | `claude-opus-5-6` @ `effort: "medium"` |
+| **Governor** | **Strong** · `medium` | `gemini-4-carbon` @ `medium` (or `gemini-pro-orchestrator-neon`) | Session on `Gemini Carbon (Medium)`, `Orchestrator (Carbon)` or `Orchestrator (Neon)` | `claude-opus-5-6` @ `effort: "medium"` |
+| **Review of Light / Default work** | **Default** · `high` | `gemini-4-neon` @ `high` | `Model: "Gemini Neon (High)"`; `Workspace: "inherit"` | `claude-sonnet-5-6` @ `effort: "high"` |
+| **Review of Strong / security work** | **Strong** · `medium` | `gemini-4-carbon` @ `medium` | `Model: "Gemini Carbon (Medium)"`; `Workspace: "inherit"` | `claude-opus-5-6` @ `effort: "medium"` |
+| **Whole-epic seam review** | **Strong** · `high` | `gemini-4-carbon` @ `high` | `Model: "Gemini Carbon (High)"`; `Workspace: "inherit"` | `claude-opus-5-6` @ `effort: "high"` |
+| **Strongest** (last resort; ask the user first, section 5) | **Strongest** · `high`/`xhigh` | `gemini-4-neon` @ `xhigh` (or `gemini-4-carbon` @ `xhigh` when advertised) | `Model: "Gemini Neon (XHigh)"` | `claude-fable-5-2` @ `effort: "high"` |
+
+On another harness, or when a listed model is not available, map each tier to the nearest model you can start, from one provider where you can, and write the mapping in the plan. Two tiers may map to the same model. Never plan a worker on a model you cannot start.
+
+**Start low** when automated tests can prove the acceptance criteria: a failed attempt is cheap to detect and retry one rung higher (section 4). Pick the higher tier only when they cannot. Assign Strong only with a reason in the `Why this model` column, such as auth or security, a migration, concurrency, or an open design.
 
 **Show the plan and get one go-ahead** before spawning anything. Spawning a fleet spends real tokens, and the plan is where the user can catch a wrong assumption cheaply. Present:
 
 ```
 Epic: <id> <title>
 Integration branch: epic/<slug>   (base: origin/<default branch> @ <sha>)
-Workers run as: <one session each, visible in the app | background agents>
+Workers run as: <local-worktree waking children | remote sessions, one each>
 
 Wave 1 (starts now)
-| Issue | Summary | Model | Why this model | Touches | Waits for |
+| Issue | Summary | Model (Effort) | Why this model | Touches | Waits for |
 Wave 2 (each issue starts when the issues it waits for are merged)
 | ... |
 
@@ -144,13 +175,15 @@ Shared contracts: <the interfaces you fixed>
 Skipped / needs clarification: <issue - reason>
 Tracker updates: <what you intend to write back>
 Pull requests: <one per sub-issue | one for the epic | none>, opened with gh
-PR watching: <on: one agent per PR handles CI, conflicts and review comments | off | not available>
+PR watching: <on: one agent per PR handles CI, conflicts and review comments | off | off (Conductor Sweep active) | off (Conductor Sweep configured — confirm if disabled) | not available>
 Deployment: <none | environment(s), how (script / CI workflow), when; whether CI deploys on merge or tag; any migrations and their order>
 Review gate: <linear-review | github-review | built-in checklist> per issue + epic seam pass, max 2 fix rounds
 Label changes from review: <apply at close-out | report only>
 ```
 
 Ask in the same message for anything that is theirs to decide: PR strategy (recommend `one for the epic` by default on private repos with billed CI minutes or a single self-hosted runner, where `one per sub-issue` multiplies full `push`-to-default runs, per-job rounding, and queue time; reserve `one per sub-issue` for when independent merge/rollback or per-ticket review outweighs the extra runs) and, where it is available, whether to turn on PR watching (an agent per PR then keeps working on it after you finish: fixing CI failures and conflicts and answering review comments, with commits that have not been through your review gate); whether and where you may deploy (non-production environments for verification, and whether production is in scope at all), whether to update tracker statuses and post comments, whether to apply review label changes, any cap on parallel workers (default 4). The review gate is part of the plan, not an option on it.
+
+Default PR watching to `off (Conductor Sweep active)` when section 1 found the sidecar `enabled: true`, or to `off (Conductor Sweep configured — confirm if disabled)` when only `.conductor-sweep/config.json` exists and its live state could not be read. Warn the user against running per-PR watchers alongside Sweep's `safe_nudges`: both would run `gh run rerun --failed` on the same checks.
 
 Approval of the plan is approval to run all of it: dispatch every issue when it is ready, merge every issue that passes verification into the integration branch, run fix rounds, and run the review gate. Do not ask "Start <issue>?" or "Merge <issue>?"; those questions are already answered. Merging into the integration branch is local and reversible, so it never needs its own go-ahead. Come back only for what section 5 lists.
 
@@ -160,14 +193,19 @@ If the user approves only part of the epic ("just do FLW-321 first"), finish tha
 
 `git fetch origin`, create the integration branch from the tip of `origin/<default branch>`, and record that SHA in the ledger as the base. Then spawn a worker for every sub-issue that is ready, up to the parallel cap, all in one message so they run concurrently, in the background. An issue is ready when every issue it waits for is merged into the integration branch and no running worker is editing the same files. Dispatch is rolling: each time a merge lands or a worker slot frees, dispatch whatever has become ready, so the cap stays full for as long as anything is ready.
 
-- **Preferred: one visible thread or session per worker**, when your harness can start them. Name it `<ISSUE-ID> · <short title>` so the epic's sessions sort together, set it to the chosen model, give it the repo as source and the brief as its prompt. Each worker then appears as its own session the user can open, watch and steer, and its transcript survives after your context has been summarised. Record the session link in the ledger's Worker column.
-- **Otherwise: a background subagent** on the chosen tier, in its own worktree (see the capability map), when you cannot start sessions, when sessions cannot use the model you chose (use the subagent for that worker rather than run it on the wrong tier), or when the user asked for background agents. Also a fair choice for Light-tier work that should finish in minutes, if a subagent's finish reaches you sooner than a session's.
+There are two kinds of worker. Which kind you have decides whether it pushes its branch and whether you need a check-in:
 
-Workers in separate sessions differ from in-process subagents in three ways:
+- **Local-worktree waking children (preferred).** T3 `delegate_task` with `isolation: "worktree"` and `mode: "async"` (each still appears as its own child thread the user can open), native Antigravity `invoke_subagent` with `Workspace: "share"` or `"branch"`, and background subagents in local worktrees on other harnesses. They share your local git storage and wake you when they finish or block on a question or approval. They commit locally on `<epic-slug>/<issue-id>`, **do not** push to `origin`, and need **no** recurring check-in.
+- **Remote / unlinked-checkout sessions.** Cloud or external sessions without shared local git storage or an automatic wake-up of the parent. Use them when you cannot start a local child on the chosen model, or when the user asks for them. They push their own worker branch to `origin`, and you run the check-in below.
 
-- **Branches.** A session has its own checkout, so its commits are not in yours. Its brief tells it to push its own worker branch to origin and nothing else. Before the first wave, check the repo's CI triggers: if pushing a branch named `<slug>/<issue-id>` would run a deploy, a release, or expensive CI on a billed or single-runner repo, use a prefix that does not, or fall back to in-process subagents in local worktrees (no branch push per worker). When an epic edits CI workflows on a shared/self-hosted host, use ephemeral `services:` ports rather than fixed host ports. Fetch each worker branch before you verify it.
-- **Reporting.** Do not count on a session to wake you. A local session's note may only reach you once every session you started has stopped, so the slowest worker would decide when you next act; a cloud session sends nothing. Run the check-in below instead, and treat a worker as finished when it has reported and its branch is on origin.
-- **Steering.** The user may step into a worker's session and redirect it. Their word beats your brief for that worker. When you verify, look for anything the user changed, update the contracts and later briefs if it affects them, and note it in the ledger.
+Name either kind `<ISSUE-ID> · <short title>` so the epic's workers sort together, set the model and effort from the role table (section 2), and record the session link or task/agent ID in the ledger.
+
+What to watch for:
+
+- **Branches (remote sessions only).** A remote session's commits are not in your checkout. Its brief tells it to push its own worker branch to origin and nothing else. Before the first wave, check the repo's CI triggers: if pushing a branch named `<slug>/<issue-id>` would run a deploy, a release, or expensive CI on a billed or single-runner repo, use a prefix that does not, or use local-worktree children instead. Fetch each worker branch before you verify it.
+- **CI on shared hosts.** When an epic edits CI workflows on a shared/self-hosted host, use ephemeral `services:` ports rather than fixed host ports.
+- **Reporting (remote sessions only).** Do not count on a remote session to wake you. Run the check-in below, and treat a worker as finished when it has reported and its branch is on origin.
+- **Steering.** The user may step into a worker's thread or session and redirect it. Their word beats your brief for that worker. When you verify, look for anything the user changed, update the contracts and later briefs if it affects them, and note it in the ledger.
 
 A worker knows only what the brief says. Write each one as if to a capable contractor who has never seen this epic:
 
@@ -192,8 +230,8 @@ publishing packages or images, no release tags, no pushes to branches that
 trigger CI deploys, no PRs. Local builds, tests, emulators and plan/dry-run commands
 are fine. If you cannot verify without a deployed environment, say so in your
 report and stop; the governor deploys.
-Finish by: committing on your branch [session workers: then push only that
-branch to origin] (do not push any other branch, do not open a PR, do not
+Finish by: committing on your branch [local-worktree children: do not push it;
+remote sessions: then push only that branch to origin] (do not push any other branch, do not open a PR, do not
 deploy, do not edit the tracker). Report: what you changed, commands you ran with their
 real results, anything you could not finish, and anything you noticed that
 affects sibling issues.
@@ -206,7 +244,7 @@ something this brief forbids, stop and report that instead of improvising.
 
 Never put a deploy command in a worker's Verify by line; if a sub-issue can only be proved against a deployed environment, plan to do that deploy yourself.
 
-Keep the tracker, the remote (beyond a session worker pushing its own branch) and every deployment under your control alone. One writer avoids duplicate comments and half-updated statuses, and one deployer avoids parallel workers each pushing their half of the epic into a shared environment that then matches no branch anyone tested.
+Keep the tracker, the remote (beyond a remote session pushing its own branch) and every deployment under your control alone. One writer avoids duplicate comments and half-updated statuses, and one deployer avoids parallel workers each pushing their half of the epic into a shared environment that then matches no branch anyone tested.
 
 ### Keep the epic moving
 
@@ -223,7 +261,7 @@ Only when none applies do you end the turn, and never without a way back in.
 
 Every turn ends in exactly one of three states, and your reply opens with **Status:**, **Next for you:** (separated by a blank line), and **Governor status**:
 
-- **Running.** Something is in flight. Name each thing and what will wake you: a background subagent, a background command, a worker session, or a scheduled wake-up for external waits (`gh run rerun`, CI checks, PR/deploy waits), and for each whether it will wake you or the check-in will catch it. Give a rough time. Do not ask the user anything and do not offer buttons; nothing waits on them.
+- **Running.** Something is in flight. Name each thing and what will wake you: a local-worktree child, a background command, a remote session, or a scheduled wake-up for external waits (`gh run rerun`, CI checks, PR/deploy waits), and for each whether it will wake you or the check-in will catch it. Give a rough time. Do not ask the user anything and do not offer buttons; nothing waits on them.
 - **Needs you.** Nothing else can move, and what is left needs a section 5 decision (ask exactly one question, batching several into one if needed, with your recommended option first, what you will do for each option, and what stays parked) or an external-wait human handoff (e.g., merging a PR or approving proposals).
 - **Done.** The epic is closed out (section 8). If human follow-up steps remain in **Your next steps**, **Status:** Done still applies with `**Action needed —** Step 1 of N:` in the top **Next for you:** line.
 
@@ -231,13 +269,15 @@ In all three states every visible reply starts with the blank-line-separated **S
 
 Never end a turn with "Next is <issue>", "I haven't started X", "waiting for your go-ahead" or "say if you want…" without either doing it or asking it as the one question above. Never end a turn with nothing in flight and no question: that leaves the epic stopped with no one knowing.
 
-Any command that may run longer than a couple of minutes (test suites, replays, batch jobs, dry runs) runs in the background (see the capability map), never in a foreground call that may time out. If nothing will wake you when it exits, the check-in must cover it.
+Any command that may run longer than a couple of minutes (test suites, replays, batch jobs, dry runs) runs in the background (see the capability map), never in a foreground call that may time out. If nothing will wake you when it exits, schedule a wake-up that covers it.
 
-- **Set a check-in.** While any session worker or reviewer is running, keep a recurring check-in scheduled for this session (a scheduled wake-up, cron job or scheduled task, whichever this session has), about every 10 minutes, and say in the ledger that it is set. Cancel it when nothing is running. Background agents notify you on their own; the check-in is for sessions and as a net under everything else. If your harness has no way to schedule one, end the turn as Running and tell the user in your top **Next for you:** line what to send you ("continue the epic") and roughly when.
-- **At each check-in**, list the sessions you started and act on every one, not only the one that woke you:
-  - *Finished*: fetch its branch and verify it.
+- **Waking children need no check-in.** While only local-worktree waking children are running, do not schedule a recurring check-in: each one wakes you when it finishes or blocks. Whenever anything wakes you, look over the others with the list below.
+- **Set a check-in for remote sessions.** While any remote / unlinked-checkout session is running, keep a recurring check-in scheduled for this session (a scheduled wake-up, cron job or scheduled task, whichever you have), about every 10 minutes, and say in the ledger that it is set. Cancel it when no remote session is running. If your harness has no way to schedule one, end the turn as Running and tell the user in your top **Next for you:** line what to send you ("continue the epic") and roughly when.
+- **External waits always need a wake-up.** When `gh pr create`, `gh run rerun` or a deploy or workflow dispatch leaves remote checks pending, schedule a wake-up (`schedule_task` or `watch_pull_request` in T3, `schedule` in native Antigravity) or hand the step over explicitly as `Needs you`, whichever kind of worker you use.
+- **At each check-in or wake-up**, list the workers you started and act on every one, not only the one that woke you:
+  - *Finished*: verify it (fetch its branch first if it is a remote session).
   - *Waiting on a question*: answer it yourself if the answer is inside the approved plan and contracts; otherwise park the issue (section 5) and tell the worker to stop.
-  - *Waiting on a permission prompt*: that is the user's to approve, not yours. Name the session in one line and carry on with the rest.
+  - *Waiting on a permission prompt*: that is the user's to approve, not yours. Name the worker in one line and carry on with the rest.
   - *Stalled*: no activity for 20 minutes (Light or Default) or 40 minutes (Strong or Strongest). Before nudging or respawning, run `decision_log.py check-loop` (section 6) with `--target "<ISSUE-ID>:nudge"` (`--signature "stall-timeout"`) or `--target "<ISSUE-ID>@<rung>:respawn"` (`--signature "stall-timeout"`). Read its last few messages and send one specific nudge (logging `--decision "Unblocked"`). If the next check-in shows no progress and respawn is allowed, stop it and respawn with what it had done in the brief (logging `--decision "Retried"`); mark the issue stalled in the ledger and record the respawn. If `check-loop` returns `"allowed": false` and no automated rung remains, log `--decision "Needs you"` and park/escalate (section 5). Apply the same `check-loop` + `append` guard before any automated CI rerun (`--target "pr-<N>@<head-sha>:<workflow>"`, `--decision "Unblocked"`, `--signature "ci-failed"`).
   - *Running*: leave it alone.
   
@@ -251,7 +291,8 @@ A worker's report is a claim, not evidence. Verify each worker as soon as it fin
 
 1. Read the worker's diff as `epic/<slug>...<worker branch>` (three dots: its own changes since it forked, not an apparent reversal of siblings merged since). Does it meet every acceptance criterion? Did it stay in scope? Did it honour the contracts? Check the commands it reports: if it deployed or changed a shared environment, stop treating this as a code review, find out what changed where, and tell the user before anything else.
 2. Run the verification commands yourself on the worker's branch. If they take more than a minute, run them in the background and read the next diff, or dispatch, meanwhile; never sit watching a test run.
-3. For Strong-tier or security-sensitive work, get an independent read: spawn a reviewer agent with the diff and the acceptance criteria, not your opinion of it.
+
+Do not spawn a reviewer before the merge, at any tier. Each issue gets one independent review, right after its merge is green (sections 7.2 and 7.3).
 
 Then decide:
 
@@ -261,7 +302,12 @@ Then decide:
 
   Once the suite is green over an issue's merge, spawn that issue's review pass straight away (section 7.2) and dispatch whatever the merge made ready (section 3).
 - **Send back**: before sending back, run `decision_log.py check-loop` (section 6) with `--target "<ISSUE-ID>@<rung>:send-back"` and a non-empty normalized `--signature "<test-or-ac-signature>"`. When allowed, continue the same worker with specific findings (a message to its session or subagent, if your harness can message it — it keeps its context, so this is cheaper than a respawn) and log `--decision "Retried"` via `decision_log.py append`. When `"allowed"` is `false`, do not repeat that rung: escalate to the next permitted rung below, or log `--decision "Needs you"` and park/escalate (section 5).
-- **Escalate**: after one failed revision, or if the attempt shows the task was misjudged, respawn one tier up (new `<rung>`) with the failed diff and your findings in the brief. Record the escalation in the ledger and `## Decision Log`.
+- **Escalate**: after one failed revision at a rung, or if the attempt shows the task was misjudged, respawn one rung up (new `<rung>`) with the failed diff and your findings in the brief. Record the escalation in the ledger and `## Decision Log`.
+
+The rungs, in order, are `light-medium`, `default-medium`, `strong-medium`, `strong-high`, then `strongest`, which needs the user's approval:
+
+- **Gemini / Antigravity:** Hydrogen/Helium (Medium) → Neon (Medium) → Carbon (Medium) → Carbon (High) → stop and ask (section 5) before Neon (XHigh) or Carbon (XHigh).
+- **Claude:** Haiku 5.5 (medium) → Sonnet 5.6 (medium) → Opus 5.6 (medium) → Opus 5.6 (high) → stop and ask (section 5) before Fable 5.2 (high).
 
 Resolve trivial merge conflicts yourself. A conflict that needs real understanding of either side goes to a worker with both diffs.
 
@@ -282,7 +328,7 @@ The default branch does not stand still while an epic runs: other sessions, othe
 Carry on by default. The user approved the plan so that they do not have to approve each step. Come back to the user only when:
 
 - a sub-issue's requirements contradict another's or the code, and choosing would change product behaviour;
-- a worker has failed at the Strong tier and you would be spending Strongest on it;
+- a worker has failed on Strong at `high` and the next step would spend Strongest on it;
 - the work needs something destructive or outside the repo (data migration against a real database, secrets), or a deploy to an environment the user did not approve in the plan;
 - the epic's scope turns out materially larger than the plan they approved;
 - changes merged to the default branch during the epic conflict with a fixed contract or with behaviour a sub-issue depends on, and resolving it would change product behaviour;
@@ -313,17 +359,24 @@ Two things are told at once, in plain text, without waiting to batch: a Stop now
 
 Long epics outlive your context window. Maintain `.epic/<slug>.md` in the working tree (uncommitted unless the user wants it) and update it at every state change. Give every Markdown table in `.epic/<slug>.md` its own `## ` heading (`## Sub-issues`, `## Deployments`, `## Contracts & Questions`, `## Findings`) and place `## Decision Log` as the final `## ` section at EOF so `decision_log.py` (which parses every `|...|` row inside `## Decision Log` up to the next `## ` heading and requires 8 columns) never collides with other ledger tables.
 
-Epic status at the top of the file: building, review gate, closing, done. Also at the top: the current base (`origin/<default> @ <sha>`), a short list of syncs (old base, new base, conflicts), whether a check-in is scheduled and how (section 3), so that a governor resuming from the ledger knows whether anything will wake it, and these three bridge header fields:
+The file starts with these header fields, each on its own line and never wrapped whole in backticks (`conductor_sweep_gate.py` cannot read `Epic status:` or `Epic track:` from a wrapped line):
 
-- `Epic track: <conductor/tracks/<dir_name>/plan.md | none>`
-- `Review gate verified SHA: <full 40-char git SHA | pending>`
-- `Final test suite: <command> — pass|fail (<summary>) | pending`
+```
+Epic status: <building | review gate | closing | done>
+Epic track: <conductor/tracks/<dir_name>/plan.md | none>
+Review gate verified SHA: <full 40-char git SHA | pending>
+Final test suite: <command> — pass|fail (<summary>) | pending
+```
+
+Also at the top: the current base (`origin/<default> @ <sha>`), a short list of syncs (old base, new base, conflicts), whether a check-in is scheduled and how (section 3), so that a governor resuming from the ledger knows whether anything will wake it.
 
 `## Sub-issues`
 
 ```
-| Issue | Wave | Model | Worker (session link or agent ID) | Branch | Pre SHA | Post SHA | Status | Notes |
+| Issue | Wave | Requested Model (Effort) | Executed Model | Worker (session link or task/agent ID) | Branch | Pre SHA | Post SHA | Fix Rounds | Escalations | Status | Notes |
 ```
+
+`Executed Model` is what the harness reports it ran, or `not reported`. `Post SHA` also collects each fix merge's range (section 7.5).
 
 Issue statuses: planned, running, stalled, in review, sent back, escalated, merged, reviewing, remediating, awaiting decision, review-clean, parked. Only a review-clean issue may be pushed or closed out.
 
@@ -372,7 +425,7 @@ python3 <decision_log.py> check-loop --file .epic/<slug>.md \
 
 When `"allowed"` is `false`, do not repeat that `(target, failure_signature)`: escalate to the next permitted rung/round per `## 4` / `## 7.5`, or if no automated rung remains, log `--decision "Needs you"` via `decision_log.py append` and park/escalate to the human (`## 5`).
 
-After any context summary, reread the ledger before acting, and if workers are running with no check-in scheduled, set one.
+After any context summary, reread the ledger before acting, and if remote sessions or external waits are running with no wake-up scheduled, set one.
 
 If the user approved tracker updates, move an issue to in progress when its worker starts. Everything else on the tracker waits for close-out (section 8).
 
@@ -393,7 +446,7 @@ When every issue is merged or parked, the build is only "initially complete". Be
 
 Run two kinds of pass, both against the integration branch:
 
-1. **One per merged sub-issue.** Range `<Pre SHA>..<Post SHA>` from the ledger. Intent is that issue's acceptance criteria fetched fresh from the tracker, not the copy in your brief, because criteria can change while an epic runs.
+1. **One per merged sub-issue.** Range `<Pre SHA>..<Initial Post SHA>` from the ledger. Intent is that issue's acceptance criteria fetched fresh from the tracker, not the copy in your brief, because criteria can change while an epic runs.
 2. **One epic seam pass.** Range `<base>...epic/<slug>`. Focus on what per-issue reviews cannot see: contracts honoured identically across issues, duplicated helpers, conflicting migrations or flags, behaviour that falls between issues and that no acceptance criterion owned.
 
 **Timing.** The per-issue passes do not wait for the end. An issue's range is fixed the moment it merges, so spawn its reviewer as soon as the suite is green over that merge (section 4), while later issues are still being built. By the time the last issue merges, most of the gate has already run. The seam pass needs the whole epic and runs once every issue is merged or parked.
@@ -402,7 +455,15 @@ When the gate opens, fetch each early-reviewed issue's acceptance criteria once 
 
 ### 7.3 Spawn reviewers
 
-Do not review in your own context. Spawn one reviewer agent per pass, in the background (each per-issue reviewer when its issue merges, and any still outstanding plus the seam reviewer in one message when the gate opens), on the Strong tier (Strongest for the seam pass if any sub-issue was Strong-tier). Give each the range and the issue, never your section 4 verdict. Brief:
+Do not review in your own context. Spawn one reviewer agent per pass, in the background (each per-issue reviewer when its issue merges, and any still outstanding plus the seam reviewer in one message when the gate opens). Give each the range and the issue, never your section 4 verdict. Match the reviewer to the work (section 2 has the models):
+
+- **Light or Default issue:** Default at `high`.
+- **Strong or security-sensitive issue:** Strong at `medium`.
+- **Epic seam pass:** Strong at `high`.
+
+In T3 you may pair across providers, for example a Gemini reviewer on Claude's work; keep the same tier and effort.
+
+Brief:
 
 ```
 Run /conductor:linear-review for <ISSUE-ID> in findings-only mode.
@@ -435,7 +496,7 @@ Put each finding in exactly one bucket and record it in the ledger. None is drop
 | Bucket | When | Action |
 |---|---|---|
 | **Fix** | Critical, High or Medium with an objective fix that does not change intended product behaviour: an unmet acceptance criterion that is unambiguous, missing tests, a failing quality gate, a styleguide violation (High under conductor), a contract mismatch, scope creep to revert | Remediate (7.5) |
-| **Decide** | The fix changes product behaviour, UX, a public API or a data shape; the criterion is ambiguous, stale, or contradicts another issue or the code; you disagree with a reviewer's Critical or High; the fix needs something destructive or outside the repo; the fix would need the Strongest tier after Strong failed | Park the issue and ask (7.6) |
+| **Decide** | The fix changes product behaviour, UX, a public API or a data shape; the criterion is ambiguous, stale, or contradicts another issue or the code; you disagree with a reviewer's Critical or High; the fix needs something destructive or outside the repo; the fix has failed on Strong at `high` and the next step would spend Strongest | Park the issue and ask (7.6) |
 | **Stop now** | A credential or other secret is in the diff or history | Halt all pushes at once. Tell the user plainly, with the file and commit. Removing it from history is their decision |
 | **Accept** | Low severity, or a Medium whose fix clearly costs more than it is worth | Record a one-line rationale; list it in the final report |
 | **Follow-up** | A pre-existing defect in code this epic did not change | Not fixed here; offer to file it in the final report |
@@ -447,10 +508,10 @@ You may not quietly downgrade a reviewer's Critical or High. If you think it is 
 Fix findings from an early per-issue review do not wait for the gate either. Sort them as they arrive (7.4) and remediate at once, provided no running worker holds the same files; if one does, queue the fix behind it. Rounds are counted per issue.
 
 1. Group Fix findings by issue. Findings touching the same files go to the same worker, for the same reason issues that share files do not run together.
-2. Before dispatching each fix group, run `decision_log.py check-loop` (section 6) with `--target "<ISSUE-ID>@round-<N>:<rung>:fix"` and `--signature "<finding-ids>"`. When `"allowed"` is `false`, escalate to the next permitted rung/round or log `--decision "Needs you"` and park/escalate (section 5). When allowed, log `--decision "Retried"` via `decision_log.py append` and send each group back to the original worker (its session or subagent, if your harness can message it) if it is still addressable; otherwise spawn a fix worker on the original tier or higher, branch `<slug>/<issue-id>-review-<round>`, with the original brief (including the optional `Workflow lessons (subordinate to contracts, scope, and no-deploy rules):` block when `lessons` is non-empty; omit when empty — `## 7.3` reviewers load repo standards via `/conductor:linear-review` or `/conductor:github-review`) plus the findings verbatim and the instruction "fix only these findings".
-3. Verify as in section 4: read the diff, run the commands yourself, merge, run the full suite after each merge, record the new SHAs.
-4. Re-review only the issues that changed this round, plus the seam pass if a contract or shared file changed.
-5. Section 4's escalation applies per finding: one failed revision, then one tier up.
+2. Before dispatching each fix group, run `decision_log.py check-loop` (section 6) with `--target "<ISSUE-ID>@round-<N>:<rung>:fix"` and `--signature "<finding-ids>"`. When `"allowed"` is `false`, escalate to the next permitted rung/round or log `--decision "Needs you"` and park/escalate (section 5). When allowed, log `--decision "Retried"` via `decision_log.py append` and send each group back to the original worker (its session or subagent, if your harness can message it) if it is still addressable; otherwise spawn a fix worker on the original rung or higher, branch `<slug>/<issue-id>-review-<round>`, with the original brief (including the optional `Workflow lessons (subordinate to contracts, scope, and no-deploy rules):` block when `lessons` is non-empty; omit when empty — `## 7.3` reviewers load repo standards via `/conductor:linear-review` or `/conductor:github-review`) plus the findings verbatim and the instruction "fix only these findings".
+3. Verify as in section 4: read the diff, run the commands yourself, merge, run the full suite after each merge. Append the fix merge's range to the issue's `Post SHA` cell as `<Initial Post SHA> (r<round>: <Fix Pre SHA>..<Fix Post SHA>)`, adding one such range per fix merge, so that section 8 can replay every range of that issue without sweeping in sibling merges that landed between them.
+4. Run a delta-only re-review, on the same reviewer tier: give the reviewer `<Fix Pre SHA>..<Fix Post SHA>`, the issue's open Fix findings and the files the fix touched, not the whole issue again. Rerun the epic seam pass only if a fix altered a shared contract or shared file.
+5. Section 4's escalation applies per finding: one failed revision, then one rung up its ladder.
 
 Run at most two rounds. A finding still open after round two goes to Decide with both attempts attached. Never start a third round without the user.
 
@@ -488,11 +549,15 @@ Only after the gate passes or is waived:
    - Before pushing, update `Review gate verified SHA:` (to the final verified `git rev-parse HEAD`) and `Final test suite:` in `.epic/<slug>.md`. If `Epic track` is set (not `none`), tick each review-clean implementation/wave sub-issue `- [ ]` checkbox in `plan.md` to `- [x] <7-char-sha>` (leaving `## Close-out` and any parked sub-issue tasks `[ ]` with a short parked note), and commit `conductor(plan): Mark completed epic tasks in plan.md` on `epic/<slug>` (under "One PR per sub-issue", keep individual sub-issue PRs clean and carry the `plan.md` commit on `epic/<slug>` or the final epic close-out PR).
    - Batch local work and push once after the gate passes to avoid extra CI runs. Push with `--force-with-lease` only to the epic's own branches when repo rules allow it (otherwise merge `origin/<default>` and do a regular push). Never force-push the default branch or a branch you did not create.
    - Fetch once more just before opening PRs. If main has moved again, repeat this step once; if it keeps moving, go ahead and say in the report which main SHA the PRs are based on.
-   - **One PR per sub-issue**: each PR must contain only its own issue against current main. Build each PR branch by replaying that issue's merges (its Pre..Post ranges, fix rounds included) onto `origin/<default>` in dependency order, stacking a dependent issue on the branch of the issue it depends on and saying so in the PR body. Run that issue's verification commands on each rebased branch.
+   - **One PR per sub-issue**: each PR must contain only its own issue against current main. Build each PR branch by replaying that issue's merges (its Pre..Initial Post range plus every fix range in its `Post SHA` cell) onto `origin/<default>` in dependency order, stacking a dependent issue on the branch of the issue it depends on and saying so in the PR body. Run that issue's verification commands on each rebased branch.
 
    Then open pull requests yourself with `gh pr create`, only in the form the user approved, in dependency order. Title them `<ISSUE-ID>: …` and put `Refs <ISSUE-ID>` in the body (use `Closes <ISSUE-ID>` only when the tracker's `Done policy` allows auto-close on merge). Keep pure docs/track-archive close-out PRs separate from code PRs when the repo path-filters `push` to `<default>`, so docs-only merges skip heavy jobs while satisfying required summary gates. Record each PR URL and the SHA you pushed in the ledger.
 
    Do not hand PRs to a slash command or workflow that only the user can start; if the user wants such a tool on a PR, list the PR branches in the report and they can run it themselves.
+
+   Opening PRs leaves checks pending and wakes nobody: schedule a wake-up or hand over explicitly as `Needs you` (section 3).
+
+   **If Conductor Sweep is active on this workspace**, it already supervises open PRs and CI. Do not start per-PR watchers next to its `safe_nudges`, or both will run `gh run rerun --failed` on the same checks. Say in the report that Sweep covers the PRs.
 
    **If the user approved PR watching**, give each PR its own long-running agent, in whatever form your harness supports (a session bound to the PR, a CI-triggered agent, a scheduled agent that checks the PR). Brief it:
 
@@ -521,13 +586,13 @@ Only after the gate passes or is waived:
    - After each deploy, run the repo's smoke check (health endpoint, smoke tests) and record the result in the ledger. If it fails, roll back by the repo's documented method if there is one, tell the user at once, and do not attempt fixes against the live environment.
 3. If the user approved tracker updates, do the protocol's close-out for each review-clean issue: a finish comment (one to three bullets on what changed, the PR link, the command to verify), status **In Review**, and the approved label changes. Never set Done unless the user says so in this session. Parked issues get a comment saying why, and no status change. When `Epic track` is set (not `none`), close out **child sub-issues only** here and leave **parent epic** close-out (`product.md` sync, parent epic finish comment/labels/status per `Done policy`, and track archival) to `conductor-implement` §4–5 / `conductor-review`. Regardless of whether tracker updates were approved, when `Epic track` is set (not `none`), set `Epic status: closing` in `.epic/<slug>.md` and hand off to `conductor-implement` §4–5 / `conductor-review` (set `done` only when `Epic track: none`).
 4. Report:
-   - what was delivered, per issue, with the model used and any escalations;
+   - what was delivered, per issue, with requested vs. executed model and effort, fix rounds, and any escalations;
    - every deploy: environment, SHA, smoke check result, any rollback; and whether merging the PRs will trigger a deploy;
    - the review gate: protocol used, rounds run, findings by severity and bucket, and each human decision quoted;
    - test status, with the real output if anything fails;
    - the default-branch SHA the PRs are based on, how many syncs ran during the epic, and a note that the PRs will need rebasing again if main moves before they are merged (this skill does not watch them after close-out). If PR watchers are running, say instead that those sessions are now handling CI, conflicts and review comments, link each one, say that their commits will not have been through the gate, and that stopping or archiving a session halts it;
    - what is parked and exactly what is needed to unblock it;
-   - if workers ran as sessions: the worker branches they pushed to origin, with an offer to delete them now that the PR branches exist (do not delete unasked);
+   - if workers ran as remote sessions: the worker branches they pushed to origin, with an offer to delete them now that the PR branches exist (do not delete unasked);
    - follow-ups, including pre-existing findings (offer to file them; do not file unasked).
 
    - **Your next steps**, last: a numbered list of everything the human now has to do, in the order to do it, each with where and how (which PR to merge and when, which proposals to approve, which parked question to answer, which branches to delete). Ensure the top **Next for you:** line starts with `**Action needed —**` and names step 1 of this list (or states nothing is owed if the list is empty), and that **Governor status** reflects the final completed issues and anything still parked or owed by the user.
