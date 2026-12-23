@@ -183,7 +183,7 @@ Label changes from review: <apply at close-out | report only>
 
 Ask in the same message for anything that is theirs to decide: PR strategy (recommend `one for the epic` by default on private repos with billed CI minutes or a single self-hosted runner, where `one per sub-issue` multiplies full `push`-to-default runs, per-job rounding, and queue time; reserve `one per sub-issue` for when independent merge/rollback or per-ticket review outweighs the extra runs) and, where it is available, whether to turn on PR watching (an agent per PR then keeps working on it after you finish: fixing CI failures and conflicts and answering review comments, with commits that have not been through your review gate); whether and where you may deploy (non-production environments for verification, and whether production is in scope at all), whether to update tracker statuses and post comments, whether to apply review label changes, any cap on parallel workers (default 4). The review gate is part of the plan, not an option on it.
 
-Default PR watching to `off (Conductor Sweep active)` when section 1 found the sidecar `enabled: true`, or to `off (Conductor Sweep configured — confirm if disabled)` when only `.conductor-sweep/config.json` exists and its live state could not be read. Warn the user against running per-PR watchers alongside Sweep's `safe_nudges`: both would run `gh run rerun --failed` on the same checks.
+Default PR watching to `off (Conductor Sweep active)` when section 1 found the sidecar `enabled: true`, or to `off (Conductor Sweep configured — confirm if disabled)` when only `.conductor-sweep/config.json` exists and its live state could not be read. If the sidecar reports `enabled: false`, Sweep is not covering the PRs: offer PR watching as usual. Warn the user against running per-PR watchers alongside Sweep's `safe_nudges`: both would run `gh run rerun --failed` on the same checks.
 
 Approval of the plan is approval to run all of it: dispatch every issue when it is ready, merge every issue that passes verification into the integration branch, run fix rounds, and run the review gate. Do not ask "Start <issue>?" or "Merge <issue>?"; those questions are already answered. Merging into the integration branch is local and reversible, so it never needs its own go-ahead. Come back only for what section 5 lists.
 
@@ -557,7 +557,7 @@ Only after the gate passes or is waived:
 
    Opening PRs leaves checks pending and wakes nobody: schedule a wake-up or hand over explicitly as `Needs you` (section 3).
 
-   **If Conductor Sweep is active on this workspace**, it already supervises open PRs and CI. Do not start per-PR watchers next to its `safe_nudges`, or both will run `gh run rerun --failed` on the same checks. Say in the report that Sweep covers the PRs.
+   **If Conductor Sweep is active on this workspace**, it already supervises open PRs and CI. Do not start per-PR watchers next to its `safe_nudges`, or both will run `gh run rerun --failed` on the same checks, unless the user chose them in the plan after that warning. Say in the report that Sweep covers the PRs.
 
    **If the user approved PR watching**, give each PR its own long-running agent, in whatever form your harness supports (a session bound to the PR, a CI-triggered agent, a scheduled agent that checks the PR). Brief it:
 

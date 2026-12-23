@@ -523,7 +523,9 @@ def test_waking_children_and_sweep_coordination() -> None:
     assert (
         "off (Conductor Sweep configured — confirm if disabled)" in plan
     )
+    assert "`enabled: false`" in plan
     close_out = _section("## 8.")
+    assert "unless the user chose them in the plan" in close_out
     assert "safe_nudges" in close_out
     assert "requested vs. executed model" in close_out
 
