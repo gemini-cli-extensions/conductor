@@ -26,7 +26,11 @@
 ## Phase 3: Verification & Close-Out
 
 - [x] Task 3.1: Run the full 5-dir `pytest` suite, the fork-only diff-scope check and `claude plugin validate .` (268d95c)
-- [ ] Task 3.2: Reconcile `plan.md`, record the docs decision, and run `conductor-review` / `linear-review` close-out
+- [x] Task 3.2: Reconcile `plan.md`, record the docs decision, and run `conductor-review` / `linear-review` close-out (01b9d78)
+
+## Phase: Review Fixes
+
+- [x] Task: Apply review suggestions (01b9d78)
 
 ## Implementation Notes
 
